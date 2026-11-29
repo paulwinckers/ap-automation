@@ -698,6 +698,9 @@ async def lifespan(app: FastAPI):
         # The identity bridge: one link resolves a person across app login, task assignee, CX role owner,
         # and Aspire crew/clock-in/job-lead. See api/auth.py link_aspire_contacts.
         ("users", "aspire_contact_id", "ALTER TABLE users ADD COLUMN aspire_contact_id INTEGER"),
+        # users.welcome_sent_at — ISO timestamp of the last welcome/credentials email sent to this
+        # user (set on provision-training and send-welcome). See api/auth.py.
+        ("users", "welcome_sent_at", "ALTER TABLE users ADD COLUMN welcome_sent_at TEXT"),
         # vendor_statements.pdf_r2_key — added after initial reconciliation deploy
         ("vendor_statements", "pdf_r2_key", "ALTER TABLE vendor_statements ADD COLUMN pdf_r2_key TEXT"),
         # vendor_statements diff cache — added for bulk-diff speed improvement

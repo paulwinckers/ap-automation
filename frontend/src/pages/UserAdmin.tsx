@@ -390,6 +390,7 @@ export default function UserAdmin() {
     try {
       const r = await sendWelcomeEmail(user.id);
       setNotice(`✓ Welcome email sent to ${r.email}${r.from ? ` (from ${r.from})` : ''} with a new temporary password.`);
+      await load();
     } catch (e) {
       setError((e as Error).message);
     }
@@ -692,11 +693,18 @@ function UserTable({
                 <DivisionChips divisions={user.divisions} />
               </div>
 
-              {/* Last login */}
+              {/* Last login + welcome email */}
               <div style={{ color: '#475569', fontSize: 12 }}>
-                {user.last_login
-                  ? `Last login ${new Date(user.last_login).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}`
-                  : 'Never logged in'}
+                <div>
+                  {user.last_login
+                    ? `Last login ${new Date(user.last_login).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}`
+                    : 'Never logged in'}
+                </div>
+                {user.welcome_sent_at && (
+                  <div style={{ color: '#5b8a72', marginTop: 2 }}>
+                    ✉ Welcome sent {new Date(user.welcome_sent_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </div>
+                )}
               </div>
 
               {/* Role */}

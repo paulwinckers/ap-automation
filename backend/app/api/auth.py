@@ -450,8 +450,8 @@ async def list_users(
     db: Database = Depends(get_db),
 ):
     """List all users (admin only)."""
-    try:   # aspire_contact_id may not be migrated yet on an old DB
-        rows = await db._q("SELECT id, email, name, phone, role, active, created_at, last_login, aspire_contact_id FROM users ORDER BY name")
+    try:   # aspire_contact_id / welcome_sent_at may not be migrated yet on an old DB
+        rows = await db._q("SELECT id, email, name, phone, role, active, created_at, last_login, aspire_contact_id, welcome_sent_at FROM users ORDER BY name")
     except Exception:
         rows = await db._q("SELECT id, email, name, phone, role, active, created_at, last_login FROM users ORDER BY name")
     div_map = await _divisions_by_user(db)
@@ -708,9 +708,13 @@ async def provision_training_user(
     )
     await _set_user_areas(db, uid, ["training"])
     sent_from = await _send_welcome_email({"id": uid, "name": name, "email": email}, temp_pw)
+    sent_at = None
+    if sent_from:
+        sent_at = datetime.now(timezone.utc).isoformat()
+        await db._x("UPDATE users SET welcome_sent_at = ? WHERE id = ?", [sent_at, uid])
     logger.info(f"Training user provisioned: {email} (welcome email {'sent from ' + sent_from if sent_from else 'FAILED'})")
     return {"id": uid, "email": email, "name": name, "areas": ["training"],
-            "sent": bool(sent_from), "from": sent_from}
+            "sent": bool(sent_from), "from": sent_from, "welcome_sent_at": sent_at}
 
 
 @router.post("/users/{user_id}/send-welcome")
@@ -729,6 +733,7 @@ async def send_welcome(
     if not sent_from:
         raise HTTPException(status_code=502,
                             detail="Couldn't send the email — check Email Settings. The password was left unchanged.")
-    await db._x("UPDATE users SET password_hash = ? WHERE id = ?", [_hash_pw(temp_pw), user_id])
+    sent_at = datetime.now(timezone.utc).isoformat()
+    await db._x("UPDATE users SET password_hash = ?, welcome_sent_at = ? WHERE id = ?", [_hash_pw(temp_pw), sent_at, user_id])
     logger.info(f"Welcome email sent to user {user_id} (from {sent_from})")
-    return {"sent": True, "from": sent_from, "email": rows[0]["email"]}
+    return {"sent": True, "from": sent_from, "email": rows[0]["email"], "welcome_sent_at": sent_at}

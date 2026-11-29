@@ -1311,6 +1311,7 @@ export interface UserRecord {
   divisions?: DivisionMembership[];
   areas?: Area[];
   aspire_contact_id?: number | null;
+  welcome_sent_at?: string | null;
 }
 
 export async function listUsers(): Promise<UserRecord[]> {
@@ -1388,13 +1389,13 @@ export async function resetUserPassword(id: number, password: string): Promise<v
 // Create a training-only account and email the person a login (username + temp password + a
 // request to change it). Returns whether the welcome email actually went out.
 export async function provisionTrainingUser(data: { name: string; email: string; phone?: string }):
-  Promise<{ id: number; email: string; name: string; areas: Area[]; sent: boolean; from: string | null }> {
+  Promise<{ id: number; email: string; name: string; areas: Area[]; sent: boolean; from: string | null; welcome_sent_at: string | null }> {
   return request('POST', '/auth/users/provision-training', data);
 }
 
 // Re-send the welcome email to an existing user with a fresh temporary password (their old one
 // stops working). The email is sent before the password changes, so a send failure won't lock them out.
-export async function sendWelcomeEmail(id: number): Promise<{ sent: boolean; from: string | null; email: string }> {
+export async function sendWelcomeEmail(id: number): Promise<{ sent: boolean; from: string | null; email: string; welcome_sent_at: string | null }> {
   return request('POST', `/auth/users/${id}/send-welcome`, {});
 }
 
