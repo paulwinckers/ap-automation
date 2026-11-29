@@ -19,7 +19,7 @@ export const FIELD_LINKS: FieldLink[] = [
   { path: '/field/maintenance',        icon: '🌿', label: 'Maintenance',        sub: 'Contracts & service history', top: true },
   { path: '/field/project',            icon: '🏗️', label: 'Projects',           sub: 'Construction hours, updates & check-ins', top: true },
   { path: '/training',                 icon: '🎓', label: 'Training',           sub: 'Your safety & skills courses — sign in', top: true },
-  { path: '/field/incident',           icon: '🚨', label: 'Report Incident',    sub: 'Injury, damage or near miss', urgent: true },
+  { path: '/field/incident',           icon: '🚨', label: 'Report Incident',    sub: 'Injury, damage or near miss', top: true, urgent: true },
   { path: '/field',                    icon: '🧾', label: 'Submit Receipt',     sub: 'Invoices, MC & expenses' },
   { path: '/field/purchase-order',     icon: '🛒', label: 'Purchase Order',     sub: 'Create a PO for materials' },
   { path: '/field/contacts',           icon: '📞', label: 'Contacts',           sub: 'Property & client lookup' },
