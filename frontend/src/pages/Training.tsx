@@ -46,6 +46,7 @@ function Header() {
         <Link to="/training" style={{ color: '#fff', textDecoration: 'none', fontFamily: display, fontWeight: 800, fontSize: 18 }}>🌿 Darios Training</Link>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 14 }}>
           {user?.name && <span style={{ opacity: 0.85 }}>{user.name}</span>}
+          <Link to="/crew" style={{ color: '#fff' }}>← Field app</Link>
           {!trainingOnly && <Link to="/home" style={{ color: '#fff' }}>Office home</Link>}
           <button type="button" onClick={logout} style={{ background: 'none', border: '1px solid rgba(255,255,255,.5)', color: '#fff', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 13 }}>Sign out</button>
         </div>
