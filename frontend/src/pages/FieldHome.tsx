@@ -46,17 +46,17 @@ export default function FieldHome() {
           </Link>
         ))}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 26 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 26 }}>
           {top.map(l => (
             <Link key={l.path} to={l.path} style={{
-              textDecoration: 'none', borderRadius: 16, padding: '22px 12px', textAlign: 'center',
+              textDecoration: 'none', borderRadius: 14, padding: '14px 6px', textAlign: 'center',
               background: l.urgent ? '#450a0a' : '#14532d',
               border: `1px solid ${l.urgent ? '#dc2626' : '#16a34a'}`,
-              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, minHeight: 112,
+              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, minHeight: 88,
               justifyContent: 'center',
             }}>
-              <span style={{ fontSize: 34, lineHeight: 1 }}>{l.icon}</span>
-              <span style={{ color: '#fff', fontWeight: 700, fontSize: 15 }}>{l.label}</span>
+              <span style={{ fontSize: 26, lineHeight: 1 }}>{l.icon}</span>
+              <span style={{ color: '#fff', fontWeight: 700, fontSize: 12.5, lineHeight: 1.2 }}>{l.label}</span>
             </Link>
           ))}
         </div>
