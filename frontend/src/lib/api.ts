@@ -1385,6 +1385,19 @@ export async function resetUserPassword(id: number, password: string): Promise<v
   await request('POST', `/auth/users/${id}/reset-password`, { password });
 }
 
+// Create a training-only account and email the person a login (username + temp password + a
+// request to change it). Returns whether the welcome email actually went out.
+export async function provisionTrainingUser(data: { name: string; email: string; phone?: string }):
+  Promise<{ id: number; email: string; name: string; areas: Area[]; sent: boolean; from: string | null }> {
+  return request('POST', '/auth/users/provision-training', data);
+}
+
+// Re-send the welcome email to an existing user with a fresh temporary password (their old one
+// stops working). The email is sent before the password changes, so a send failure won't lock them out.
+export async function sendWelcomeEmail(id: number): Promise<{ sent: boolean; from: string | null; email: string }> {
+  return request('POST', `/auth/users/${id}/send-welcome`, {});
+}
+
 export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {
   await request('POST', '/auth/change-password', { current_password: currentPassword, new_password: newPassword });
 }

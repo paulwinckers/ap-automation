@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   listUsers, createUser, updateUser, resetUserPassword, linkAspireContacts,
+  provisionTrainingUser, sendWelcomeEmail,
   UserRecord, DivisionMembership, DIVISIONS, AREAS, Area, AspireLinkResult,
 } from '../lib/api';
 
@@ -234,10 +235,85 @@ function AspireLinkCard({ onLinked }: { onLinked: () => void }) {
   );
 }
 
+// Quick onboard for training-only crew: name + email → creates a training-only account and
+// emails them a login (username + temporary password + a request to change it).
+function TrainingOnboardCard({ onAdded }: { onAdded: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName]   = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy]   = useState(false);
+  const [err, setErr]     = useState('');
+  const [done, setDone]   = useState<{ email: string; sent: boolean; from: string | null } | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setErr(''); setDone(null); setBusy(true);
+    try {
+      const r = await provisionTrainingUser({ name: name.trim(), email: email.trim(), phone: phone.trim() || undefined });
+      setDone({ email: r.email, sent: r.sent, from: r.from });
+      setName(''); setEmail(''); setPhone('');
+      onAdded();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={CARD}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: open ? 16 : 0 }}>
+        <div>
+          <div style={{ color: '#fff', fontWeight: 600, fontSize: 15 }}>🎓 Training onboarding</div>
+          <div style={{ color: '#64748b', fontSize: 12, marginTop: 3 }}>
+            Add a crew member for <b style={{ color: '#94a3b8' }}>training only</b> — they get a login with a temporary password emailed to them.
+          </div>
+        </div>
+        <button onClick={() => { setOpen(o => !o); setErr(''); }} style={BTN(open ? '#334155' : '#16a34a')}>
+          {open ? 'Cancel' : '+ Training user'}
+        </button>
+      </div>
+
+      {done && (
+        <div style={{ marginTop: 14, background: done.sent ? '#052e16' : '#422006', border: `1px solid ${done.sent ? '#166534' : '#a16207'}`, borderRadius: 8, padding: '10px 14px', fontSize: 13 }}>
+          {done.sent
+            ? <span style={{ color: '#86efac' }}>✓ Account created &amp; welcome email sent to <b>{done.email}</b>{done.from ? ` (from ${done.from})` : ''}.</span>
+            : <span style={{ color: '#fcd34d' }}>Account created, but the welcome email didn’t send. Use “Welcome email” on their row to retry (check Email Settings).</span>}
+        </div>
+      )}
+
+      {open && (
+        <form onSubmit={submit} style={{ marginTop: 16 }}>
+          {err && <div style={{ background: '#450a0a', border: '1px solid #991b1b', borderRadius: 8, padding: '8px 12px', color: '#fca5a5', fontSize: 13, marginBottom: 14 }}>{err}</div>}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 14 }}>
+            <label>
+              <div style={{ color: '#94a3b8', fontSize: 11, fontWeight: 700, marginBottom: 5 }}>NAME</div>
+              <input style={INPUT} value={name} onChange={e => setName(e.target.value)} required placeholder="Jane Smith" />
+            </label>
+            <label>
+              <div style={{ color: '#94a3b8', fontSize: 11, fontWeight: 700, marginBottom: 5 }}>EMAIL (their login)</div>
+              <input style={INPUT} type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="jane@darios.ca" />
+            </label>
+            <label>
+              <div style={{ color: '#94a3b8', fontSize: 11, fontWeight: 700, marginBottom: 5 }}>PHONE (optional)</div>
+              <input style={INPUT} type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="604-555-1234" />
+            </label>
+          </div>
+          <button type="submit" disabled={busy} style={BTN('#16a34a', busy)}>
+            {busy ? 'Creating & emailing…' : 'Create & email welcome'}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export default function UserAdmin() {
   const [users,   setUsers]   = useState<UserRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState('');
+  const [notice,  setNotice]  = useState('');
 
   // Add-user form
   const [showAdd,  setShowAdd]  = useState(false);
@@ -308,6 +384,17 @@ export default function UserAdmin() {
     }
   }
 
+  async function handleSendWelcome(user: UserRecord) {
+    if (!window.confirm(`Email ${user.name} a welcome with a NEW temporary password?\n\nThis resets their password — their current one stops working. The email is only sent if it goes through.`)) return;
+    setError(''); setNotice('');
+    try {
+      const r = await sendWelcomeEmail(user.id);
+      setNotice(`✓ Welcome email sent to ${r.email}${r.from ? ` (from ${r.from})` : ''} with a new temporary password.`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   async function handleToggleActive(user: UserRecord) {
     const isActive = Boolean(user.active);
     try {
@@ -366,6 +453,17 @@ export default function UserAdmin() {
           color: '#fca5a5', fontSize: 13, marginBottom: 20,
         }}>{error}</div>
       )}
+
+      {notice && (
+        <div style={{
+          background: '#052e16', border: '1px solid #166534',
+          borderRadius: 8, padding: '10px 14px',
+          color: '#86efac', fontSize: 13, marginBottom: 20,
+        }}>{notice}</div>
+      )}
+
+      {/* ── Training onboarding (training-only account + welcome email) ────────── */}
+      <TrainingOnboardCard onAdded={load} />
 
       {/* ── Aspire identity links ─────────────────────────────────────────────── */}
       <AspireLinkCard onLinked={load} />
@@ -463,6 +561,7 @@ export default function UserAdmin() {
             onSaveEdit={handleSaveEdit}
             onCancelEdit={() => setEditId(null)}
             onToggleActive={handleToggleActive}
+            onSendWelcome={handleSendWelcome}
             onStartReset={u => { setResetId(u.id); setResetPass(''); setResetErr(''); setEditId(null); }}
             onResetPass={handleResetPassword}
             onResetPassChange={setResetPass}
@@ -496,6 +595,7 @@ export default function UserAdmin() {
               onSaveEdit={handleSaveEdit}
               onCancelEdit={() => setEditId(null)}
               onToggleActive={handleToggleActive}
+              onSendWelcome={handleSendWelcome}
               onStartReset={u => { setResetId(u.id); setResetPass(''); setResetErr(''); setEditId(null); }}
               onResetPass={handleResetPassword}
               onResetPassChange={setResetPass}
@@ -540,6 +640,7 @@ interface UserTableProps {
   onSaveEdit: (id: number) => void;
   onCancelEdit: () => void;
   onToggleActive: (u: UserRecord) => void;
+  onSendWelcome: (u: UserRecord) => void;
   onStartReset: (u: UserRecord) => void;
   onResetPass: (e: React.FormEvent) => void;
   onResetPassChange: (v: string) => void;
@@ -551,7 +652,7 @@ function UserTable({
   editId, editName, editEmail, onEditEmail, editRole, editPhone, editDivisions, onEditDivisions, editAreas, onEditAreas, saving,
   resetId, resetPass, resetting, resetErr,
   onStartEdit, onEditName, onEditRole, onEditPhone, onSaveEdit, onCancelEdit,
-  onToggleActive, onStartReset, onResetPass, onResetPassChange, onCancelReset,
+  onToggleActive, onSendWelcome, onStartReset, onResetPass, onResetPassChange, onCancelReset,
 }: UserTableProps) {
   if (!users.length) return null;
 
@@ -605,6 +706,7 @@ function UserTable({
               <div style={{ display: 'flex', gap: 6 }}>
                 <button onClick={() => onStartEdit(user)} style={BTN('#334155')}>Edit</button>
                 <button onClick={() => onStartReset(user)} style={BTN('#334155')}>Password</button>
+                <button onClick={() => onSendWelcome(user)} title="Email a new temporary password + welcome (resets their password)" style={BTN('#334155')}>Welcome</button>
                 <button
                   onClick={() => onToggleActive(user)}
                   style={BTN(Boolean(user.active) ? '#7f1d1d' : '#14532d')}

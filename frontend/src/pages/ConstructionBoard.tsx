@@ -77,7 +77,7 @@ type Draft = {
   mode: 'create' | 'edit'; id?: number;
   opportunity_id: number | null; job_label: string; start_date: string;
   hours: string; hours_per_day: string; include_friday: boolean; employees: Set<string>; note: string;
-  status: ScheduleStatus; extra_days: number; exceptions: string[]; pauses: [string, string][]; lead: string;
+  status: ScheduleStatus; extra_days: number; exceptions: string[]; additions: string[]; pauses: [string, string][]; lead: string;
   actual_hours?: number | null; pct_complete?: number | null;
 };
 
@@ -181,36 +181,44 @@ export default function ConstructionBoard() {
   function openCreate(job: ScheduleBacklogJob, startDate: string, row?: string) {
     setDraft({ mode: 'create', opportunity_id: job.opportunity_id, job_label: job.label, start_date: startDate,
       hours: job.hours_est != null ? String(job.hours_est) : '', hours_per_day: '10', include_friday: false,
-      employees: new Set(row ? [row] : []), note: '', status: 'tentative', extra_days: 0, exceptions: [], pauses: [], lead: row || '' });
+      employees: new Set(row ? [row] : []), note: '', status: 'tentative', extra_days: 0, exceptions: [], additions: [], pauses: [], lead: row || '' });
   }
   function openEdit(b: ScheduleBlock) {
     setCtx(null);
     setDraft({ mode: 'edit', id: b.id, opportunity_id: b.opportunity_id, job_label: b.job_label, start_date: b.start_date,
       hours: b.hours != null ? String(b.hours) : '', hours_per_day: String(b.hours_per_day || 10),
       include_friday: b.include_friday, employees: new Set(b.employees), note: b.note || '', status: b.status,
-      extra_days: b.extra_days || 0, exceptions: b.exceptions || [], pauses: b.pauses || [], lead: b.lead_name || '',
+      extra_days: b.extra_days || 0, exceptions: b.exceptions || [], additions: b.additions || [], pauses: b.pauses || [], lead: b.lead_name || '',
       actual_hours: b.actual_hours ?? null, pct_complete: b.pct_complete ?? null });
   }
 
-  async function saveDraft() {
-    if (!draft) return;
-    if (draft.employees.size === 0) { setErr('Pick at least one employee'); return; }
+  // `override` lets the modal pass a draft that already has any pending range
+  // picks flushed in, so a user who skips the intermediate "Add" button still
+  // gets their extra staff saved.
+  async function saveDraft(override?: Draft) {
+    const d = override ?? draft;
+    if (!d) return;
+    if (d.employees.size === 0) { setErr('Pick at least one employee'); return; }
     setBusy(true); setErr('');
     const payload: BlockInput = {
-      opportunity_id: draft.opportunity_id, job_label: draft.job_label, start_date: draft.start_date,
-      hours: draft.hours ? Number(draft.hours) : null, hours_per_day: Number(draft.hours_per_day) || 10,
-      include_friday: draft.include_friday, employees: Array.from(draft.employees), note: draft.note, status: draft.status,
-      extra_days: draft.extra_days, exceptions: draft.exceptions, pauses: draft.pauses,
-      lead_name: draft.employees.has(draft.lead) ? draft.lead : (Array.from(draft.employees)[0] || '') };
+      opportunity_id: d.opportunity_id, job_label: d.job_label, start_date: d.start_date,
+      hours: d.hours ? Number(d.hours) : null, hours_per_day: Number(d.hours_per_day) || 10,
+      include_friday: d.include_friday, employees: Array.from(d.employees), note: d.note, status: d.status,
+      extra_days: d.extra_days, exceptions: d.exceptions, additions: d.additions, pauses: d.pauses,
+      lead_name: d.employees.has(d.lead) ? d.lead : (Array.from(d.employees)[0] || '') };
     try {
-      const saved = draft.mode === 'create' ? await createBlock(payload) : await updateBlock(draft.id!, payload);
+      const saved = d.mode === 'create' ? await createBlock(payload) : await updateBlock(d.id!, payload);
       const hits = (saved && saved.employees) ? conflictsFor(saved) : [];
       setDraft(null); await reloadKeepBacklog();
       if (hits.length) setConflict({ block: saved, conflicts: hits });
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
   async function toggleFridays(b: ScheduleBlock) { setCtx(null); setBusy(true); try { await updateBlock(b.id, { include_friday: !b.include_friday }); await reloadKeepBacklog(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }
-  async function removeBlock(b: ScheduleBlock) { setCtx(null); setBusy(true); try { await deleteBlock(b.id); await reloadKeepBacklog(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }
+  async function removeBlock(b: ScheduleBlock) {
+    setCtx(null);
+    if (!window.confirm(`Delete "${b.job_label}" from the schedule?\n\nThis removes the whole job block and returns it to Unscheduled.`)) return;
+    setBusy(true); try { await deleteBlock(b.id); await reloadKeepBacklog(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  }
   async function moveStart(b: ScheduleBlock, delta: number) {
     setCtx(null);
     if (b.status === 'confirmed' && !window.confirm('This job is confirmed (locked). Move it anyway?')) return;
@@ -326,6 +334,7 @@ export default function ConstructionBoard() {
   }
   async function removeFromJob(b: ScheduleBlock, row: string) {
     setCtx(null);
+    if (!window.confirm(`Remove ${row} from "${b.job_label}" for the whole job?`)) return;
     // Pure one-day helper (not on the core crew) → just strip their addition days.
     if (!b.employees.includes(row)) {
       setBusy(true);
@@ -700,14 +709,14 @@ export default function ConstructionBoard() {
 }
 
 function BlockModal({ draft, setDraft, crew, onSave, busy }: {
-  draft: Draft; setDraft: (d: Draft | null) => void; crew: string[]; onSave: () => void; busy: boolean;
+  draft: Draft; setDraft: (d: Draft | null) => void; crew: string[]; onSave: (d?: Draft) => void; busy: boolean;
 }) {
   const empCount = draft.employees.size;
   const hpd = Number(draft.hours_per_day) || 10;
   const skip = expandPauses(draft.pauses);
   const budgetDates = blockDates(draft.start_date, draft.hours ? Number(draft.hours) : 0, empCount, hpd, draft.include_friday, skip);
   const dates = workingDates(draft.start_date, budgetDates.length + Math.max(0, draft.extra_days), draft.include_friday, skip);
-  const cells = Math.max(0, empCount * dates.length - draft.exceptions.length);
+  const cells = Math.max(0, empCount * dates.length - draft.exceptions.length) + draft.additions.length;
   const scheduledHours = cells * hpd;
   const budgetHours = Number(draft.hours) || 0;
   const [holdFrom, setHoldFrom] = useState('');
@@ -719,6 +728,45 @@ function BlockModal({ draft, setDraft, crew, onSave, busy }: {
     setHoldFrom(''); setHoldTo('');
   };
   const toggleEmp = (name: string) => { const s = new Set(draft.employees); s.has(name) ? s.delete(name) : s.add(name); setDraft({ ...draft, employees: s }); };
+
+  // Extra staff booked across a stretch of days (one-day additions, fanned out
+  // over a date range) so the user doesn't have to add them day by day.
+  const extraCrew = crew.filter(n => !draft.employees.has(n));
+  const addByPerson = new Map<string, string[]>();
+  for (const k of draft.additions) { const i = k.indexOf('|'); const n = k.slice(0, i), d = k.slice(i + 1); if (!addByPerson.has(n)) addByPerson.set(n, []); addByPerson.get(n)!.push(d); }
+  const [rangeStaff, setRangeStaff] = useState<Set<string>>(new Set());
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
+  const [rangeNote, setRangeNote] = useState('');
+  const toggleRangeStaff = (name: string) => { const s = new Set(rangeStaff); s.has(name) ? s.delete(name) : s.add(name); setRangeStaff(s); };
+  // Fold the current people × date-range pick into a new additions array. Returns
+  // the same draft (unchanged) when there's nothing pending or the range hits no
+  // working day, so callers can tell whether anything was added.
+  const flushRange = (): Draft => {
+    if (rangeStaff.size === 0) return draft;
+    const from = rangeFrom || dates[0];
+    const to = rangeTo || dates[dates.length - 1];
+    if (!from || !to) return draft;
+    const lo = from <= to ? from : to, hi = from <= to ? to : from;
+    const days = dates.filter(d => d >= lo && d <= hi); // only days the job actually works
+    if (days.length === 0) return draft;
+    const next = new Set(draft.additions);
+    for (const name of rangeStaff) for (const d of days) next.add(`${name}|${d}`);
+    return { ...draft, additions: Array.from(next) };
+  };
+  const addRange = () => {
+    const d = flushRange();
+    if (d === draft) {
+      setRangeNote(rangeStaff.size === 0 ? 'Pick at least one person first.' : 'That range has no working days for this job — try “Rest of job”.');
+      return;
+    }
+    setDraft(d);
+    setRangeStaff(new Set()); setRangeFrom(''); setRangeTo(''); setRangeNote('');
+  };
+  const removeRangeStaff = (name: string) => setDraft({ ...draft, additions: draft.additions.filter(k => !k.startsWith(`${name}|`)) });
+  // Main Save: commit any pending range pick first, then save that draft directly
+  // (don't rely on setDraft having flushed to state yet).
+  const handleSave = () => { const d = flushRange(); if (d !== draft) setDraft(d); onSave(d); };
   const inp: React.CSSProperties = { padding: '8px 10px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 14, fontFamily: 'inherit' };
   return (
     <div onClick={() => setDraft(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 1250, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '28px 12px', overflowY: 'auto' }}>
@@ -771,22 +819,52 @@ function BlockModal({ draft, setDraft, crew, onSave, busy }: {
             <button type="button" onClick={() => setDraft({ ...draft, extra_days: draft.extra_days + 1 })}
               style={{ width: 28, height: 28, borderRadius: 7, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 15, fontWeight: 800 }}>+</button>
           </div>
-          {draft.exceptions.length > 0 && (
-            <div>
-              <label style={mlbl}>Day exceptions (person off a day)</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {draft.exceptions.map(k => {
-                  const [emp, d] = k.split('|');
+          {/* Add extra staff across a stretch of days at once (no per-day clicking) */}
+          <div>
+            <label style={mlbl}>Add staff for a stretch of days (extra hands, not the core crew)</label>
+            {addByPerson.size > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                {[...addByPerson.entries()].map(([name, ds]) => {
+                  const sorted = [...ds].sort();
                   return (
-                    <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#fef3c7', color: '#92400e', borderRadius: 8, padding: '3px 8px', fontSize: 12, fontWeight: 700 }}>
-                      {emp} off {fmtDay(d)}
-                      <button type="button" onClick={() => setDraft({ ...draft, exceptions: draft.exceptions.filter(x => x !== k) })} style={{ background: 'none', border: 'none', color: '#92400e', cursor: 'pointer', fontSize: 12, padding: 0 }}>×</button>
+                    <span key={name} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#dcfce7', color: '#166534', borderRadius: 8, padding: '3px 8px', fontSize: 12, fontWeight: 700 }}>
+                      {name} · {sorted.length}d ({fmtDay(sorted[0])}{sorted.length > 1 ? ` → ${fmtDay(sorted[sorted.length - 1])}` : ''})
+                      <button type="button" title={`Remove ${name} from these days`} onClick={() => removeRangeStaff(name)} style={{ background: 'none', border: 'none', color: '#166534', cursor: 'pointer', fontSize: 12, padding: 0 }}>×</button>
                     </span>
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
+            {extraCrew.length > 0 ? (
+              <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                  {extraCrew.map(name => {
+                    const on = rangeStaff.has(name);
+                    return (
+                      <button type="button" key={name} onClick={() => { toggleRangeStaff(name); setRangeNote(''); }}
+                        style={{ padding: '4px 10px', borderRadius: 999, border: `1px solid ${on ? NAVY : '#d1d5db'}`, background: on ? NAVY : '#fff', color: on ? '#fff' : '#374151', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{name}</button>
+                    );
+                  })}
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input type="date" value={rangeFrom} onChange={e => { setRangeFrom(e.target.value); setRangeNote(''); }} style={{ ...inp, padding: '6px 8px' }} />
+                  <span style={{ color: '#9ca3af', fontSize: 13 }}>→</span>
+                  <input type="date" value={rangeTo} onChange={e => { setRangeTo(e.target.value); setRangeNote(''); }} style={{ ...inp, padding: '6px 8px' }} />
+                  <button type="button" onClick={() => { setRangeFrom(dates[0] || draft.start_date); setRangeTo(dates[dates.length - 1] || ''); setRangeNote(''); }}
+                    style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', color: '#374151', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>Rest of job</button>
+                  <button type="button" onClick={addRange} disabled={rangeStaff.size === 0}
+                    style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #d1d5db', background: rangeStaff.size === 0 ? '#f1f5f9' : '#fff', color: '#374151', fontWeight: 700, fontSize: 13, cursor: rangeStaff.size === 0 ? 'default' : 'pointer' }}>Add to schedule</button>
+                </div>
+                {rangeNote
+                  ? <div style={{ fontSize: 11, color: '#b45309', marginTop: 4, fontWeight: 700 }}>{rangeNote}</div>
+                  : rangeStaff.size > 0
+                    ? <div style={{ fontSize: 11, color: '#166534', marginTop: 4, fontWeight: 700 }}>{rangeStaff.size} selected — “Add to schedule” or just Save to book them for {(rangeFrom || dates[0]) && (rangeTo || dates[dates.length - 1]) ? `${fmtDay(rangeFrom || dates[0])} → ${fmtDay(rangeTo || dates[dates.length - 1])}` : 'the whole job'}.</div>
+                    : <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>Pick people, then a date range (or “Rest of job”) — they’re booked on every working day in the range at once. Leave a date blank to use the job’s start or end.</div>}
+              </>
+            ) : (
+              <div style={{ fontSize: 12, color: '#9ca3af' }}>Everyone in the roster is already on the core crew above.</div>
+            )}
+          </div>
           {/* Holds — job paused (e.g. waiting on concrete); crew comes off, resumes after */}
           <div>
             <label style={mlbl}>Holds (job paused — crew comes off, resumes after)</label>
@@ -816,6 +894,7 @@ function BlockModal({ draft, setDraft, crew, onSave, busy }: {
                   <div style={{ color: '#9ca3af', marginTop: 2 }}>
                     Scheduled {scheduledHours}h vs budget {budgetHours || '0'}h
                     {draft.actual_hours != null ? ` · actual ${draft.actual_hours}h${draft.pct_complete != null ? ` (${Math.round(draft.pct_complete * 100)}%)` : ''}` : ''}
+                    {draft.additions.length ? ` · ${addByPerson.size} extra hand(s), ${draft.additions.length} day(s)` : ''}
                     {draft.exceptions.length ? ` · ${draft.exceptions.length} day exception(s)` : ''}
                     {draft.pauses.length ? ` · ${draft.pauses.length} hold(s)` : ''}
                   </div>
@@ -829,7 +908,7 @@ function BlockModal({ draft, setDraft, crew, onSave, busy }: {
         </div>
         <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <button onClick={() => setDraft(null)} style={{ padding: '9px 18px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', color: '#374151', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}>Cancel</button>
-          <button onClick={onSave} disabled={busy || empCount === 0} style={{ padding: '9px 20px', borderRadius: 8, border: 'none', background: (busy || empCount === 0) ? '#94a3b8' : NAVY, color: '#fff', fontWeight: 800, fontSize: 14, cursor: busy || empCount === 0 ? 'default' : 'pointer' }}>{draft.mode === 'create' ? 'Schedule' : 'Save'}</button>
+          <button onClick={handleSave} disabled={busy || empCount === 0} style={{ padding: '9px 20px', borderRadius: 8, border: 'none', background: (busy || empCount === 0) ? '#94a3b8' : NAVY, color: '#fff', fontWeight: 800, fontSize: 14, cursor: busy || empCount === 0 ? 'default' : 'pointer' }}>{draft.mode === 'create' ? 'Schedule' : 'Save'}</button>
         </div>
       </div>
     </div>

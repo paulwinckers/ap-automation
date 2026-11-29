@@ -22,6 +22,7 @@ export const FIELD_LINKS: FieldLink[] = [
   { path: '/field/maintenance',        icon: '🌿', label: 'Maintenance',        sub: 'Contracts & service history' },
   { path: '/field/contacts',           icon: '📞', label: 'Contacts',           sub: 'Property & client lookup' },
   { path: '/field/keys',               icon: '🔑', label: 'Key Box',            sub: 'Check keys in / out' },
+  { path: '/training',                 icon: '🎓', label: 'Training',           sub: 'Your safety & skills courses — sign in' },
   { path: '/field/safety-program',     icon: '📖', label: 'Safety Program',     sub: 'Read & search SWPs, policies & procedures' },
   { path: '/field/safety-meetings',    icon: '🪧', label: 'Safety Meetings',    sub: 'JHSC minutes & action items' },
   { path: '/field/safety',             icon: '🦺', label: 'Safety Talk',        sub: 'Record a toolbox talk' },

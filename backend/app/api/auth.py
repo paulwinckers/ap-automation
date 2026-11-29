@@ -245,6 +245,60 @@ def _clean_email(raw: str) -> str:
     return email
 
 
+# ── Welcome / credentials email ───────────────────────────────────────────────
+# Unambiguous alphabet — no 0/O/1/l/I — so a temporary password is easy to type on a phone.
+_TEMP_PW_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+
+
+def _portal_base() -> str:
+    return (getattr(settings, "PORTAL_BASE_URL", "") or "https://darios-ap.pages.dev").rstrip("/")
+
+
+def _gen_temp_password(length: int = 10) -> str:
+    return "".join(secrets.choice(_TEMP_PW_ALPHABET) for _ in range(length))
+
+
+def _welcome_email_html(name: str, login_email: str, temp_pw: str) -> str:
+    import html as _html
+    e = _html.escape
+    first = e((name or "there").split()[0] if name else "there")
+    base = _portal_base()
+    training_link = f"{base}/training"
+    account_link = f"{base}/account"
+    return f"""<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px">
+  <div style="background:#1f4d2b;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0">
+    <div style="font-size:17px;font-weight:800">Welcome to Darios training</div>
+  </div>
+  <div style="border:1px solid #e5e7eb;border-top:none;border-radius:0 0 10px 10px;padding:16px 18px;color:#111827;font-size:15px;line-height:1.5">
+    <p style="margin:0 0 12px">Hi {first},</p>
+    <p style="margin:0 0 12px">You have an account for your Darios training courses. Here are your sign-in details:</p>
+    <table style="margin:0 0 14px;border-collapse:collapse;font-size:15px">
+      <tr><td style="padding:4px 12px 4px 0;color:#6b7280">Username</td><td style="padding:4px 0;font-weight:700">{e(login_email)}</td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#6b7280">Temporary password</td><td style="padding:4px 0;font-weight:700;font-family:monospace;letter-spacing:0.5px">{e(temp_pw)}</td></tr>
+    </table>
+    <p style="margin:0 0 14px;background:#fef3c7;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;color:#92400e">
+      <b>Please change your password</b> the first time you sign in — open <b>My account &rarr; Change password</b>.
+    </p>
+    <p style="margin:0 0 4px"><a href="{e(training_link)}" style="display:inline-block;background:#1f4d2b;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:8px">Sign in &amp; start training</a></p>
+    <p style="margin:12px 0 0;font-size:13px;color:#6b7280">Your courses are under <b>My Work &rarr; Training</b>, and you can also reach them from the <b>Training</b> tile in the field app. It all works on your phone. Questions? Ask your supervisor.</p>
+    <p style="margin:12px 0 0;font-size:12px;color:#9ca3af">Change your password here any time: {e(account_link)}</p>
+  </div>
+</div>"""
+
+
+async def _send_welcome_email(user_row: dict, temp_pw: str) -> Optional[str]:
+    """Email one person their username + temporary password. Returns the mailbox it sent from,
+    or None if it couldn't be sent. Reuses the training mailer (sends from the training sender,
+    paul@darios.ca by default, with the app-wide sender as a fallback)."""
+    email = (user_row.get("email") or "").strip()
+    if "@" not in email:
+        return None
+    from app.api.training import _Mailer   # lazy: training imports from this module
+    html_body = _welcome_email_html(user_row.get("name") or "", email, temp_pw)
+    return await _Mailer().email([email], "Your Darios training login", html_body,
+                                 who=f"welcome user {user_row.get('id')}")
+
+
 # ── Brute-force guard ─────────────────────────────────────────────────────────
 # In-memory (single Railway instance): failed attempts per key within a window.
 _FAILS: dict[str, list[float]] = {}
@@ -623,3 +677,58 @@ async def reset_password(
     pw_hash = _hash_pw(body.password)
     await db._x("UPDATE users SET password_hash = ? WHERE id = ?", [pw_hash, user_id])
     return {"reset": True}
+
+
+class ProvisionTraining(BaseModel):
+    name:  str
+    email: str
+    phone: Optional[str] = None
+
+
+@router.post("/users/provision-training")
+async def provision_training_user(
+    body: ProvisionTraining,
+    _: dict = Depends(_require_admin),
+    db: Database = Depends(get_db),
+):
+    """Create a training-only account (access area = training) with a temporary password, then
+    email the person their username + temp password + a request to change it. Admin only."""
+    email = _clean_email(body.email)
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+    existing = await db._q("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", [email])
+    if existing:
+        raise HTTPException(status_code=409,
+                            detail="A user with that email already exists — use “Welcome email” on their row to re-send a login.")
+    temp_pw = _gen_temp_password()
+    uid = await db._x(
+        "INSERT INTO users (email, name, password_hash, role, phone) VALUES (?, ?, ?, 'staff', ?)",
+        [email, name, _hash_pw(temp_pw), body.phone or None],
+    )
+    await _set_user_areas(db, uid, ["training"])
+    sent_from = await _send_welcome_email({"id": uid, "name": name, "email": email}, temp_pw)
+    logger.info(f"Training user provisioned: {email} (welcome email {'sent from ' + sent_from if sent_from else 'FAILED'})")
+    return {"id": uid, "email": email, "name": name, "areas": ["training"],
+            "sent": bool(sent_from), "from": sent_from}
+
+
+@router.post("/users/{user_id}/send-welcome")
+async def send_welcome(
+    user_id: int,
+    _: dict = Depends(_require_admin),
+    db: Database = Depends(get_db),
+):
+    """Email a user a fresh temporary password + welcome. The email is sent FIRST; the password is
+    only changed if the email actually goes out, so a send failure never locks anyone out. Admin only."""
+    rows = await db._q("SELECT id, name, email FROM users WHERE id = ?", [user_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="User not found")
+    temp_pw = _gen_temp_password()
+    sent_from = await _send_welcome_email(rows[0], temp_pw)
+    if not sent_from:
+        raise HTTPException(status_code=502,
+                            detail="Couldn't send the email — check Email Settings. The password was left unchanged.")
+    await db._x("UPDATE users SET password_hash = ? WHERE id = ?", [_hash_pw(temp_pw), user_id])
+    logger.info(f"Welcome email sent to user {user_id} (from {sent_from})")
+    return {"sent": True, "from": sent_from, "email": rows[0]["email"]}
