@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import { FIELD_LINKS } from '../lib/nav';
 import { listFieldFeed } from '../lib/api';
 import { countNew } from './FieldFeed';
+import Snow, { isSnowSeason } from '../components/Snow';
 
 export default function FieldHome() {
   const wide = FIELD_LINKS.filter(l => l.top && l.wide);
@@ -22,6 +23,7 @@ export default function FieldHome() {
       padding: '20px 16px 32px',
       fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     }}>
+      {isSnowSeason() && <Snow />}
       <div style={{ maxWidth: 440, margin: '0 auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
           <Link to="/"><img src="/darios-logo.png" alt="Darios Landscaping" style={{ height: 40, objectFit: 'contain' }} /></Link>
