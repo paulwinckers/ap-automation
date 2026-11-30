@@ -277,7 +277,6 @@ class ReconciliationService:
 
         message = await self._claude.messages.create(
             model="claude-sonnet-5-5",
-            thinking={"type": "between_tools"},
             max_tokens=16384,   # long statements (many line items) overflowed 4096 → truncated JSON
             messages=[{
                 "role": "user",

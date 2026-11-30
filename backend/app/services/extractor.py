@@ -179,7 +179,6 @@ class InvoiceExtractor:
         logger.info("Calling Claude for receipt extraction from HTML email body")
         message = await self.client.messages.create(
             model="claude-sonnet-5-5",
-            thinking={"type": "between_tools"},
             max_tokens=2048,
             messages=[{
                 "role": "user",
@@ -214,7 +213,6 @@ class InvoiceExtractor:
 
         message = await self.client.messages.create(
             model="claude-sonnet-5-5",
-            thinking={"type": "between_tools"},
             max_tokens=2048,
             messages=[{"role": "user", "content": [file_content, {"type": "text", "text": CREDIT_MEMO_EXTRACTION_PROMPT}]}],
         )
@@ -252,7 +250,6 @@ class InvoiceExtractor:
             plain_text = re.sub(r"\s+", " ", plain_text).strip()
             message = await self.client.messages.create(
                 model="claude-sonnet-5-5",
-                thinking={"type": "between_tools"},
                 max_tokens=2048,
                 messages=[
                     {
@@ -287,7 +284,6 @@ class InvoiceExtractor:
 
             message = await self.client.messages.create(
                 model="claude-sonnet-5-5",
-                thinking={"type": "between_tools"},
                 max_tokens=2048,
                 messages=[
                     {

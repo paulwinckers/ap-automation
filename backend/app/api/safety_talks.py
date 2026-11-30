@@ -273,7 +273,6 @@ async def get_topic_tips(topic: str = Query(..., min_length=2, max_length=120)):
     try:
         msg = await ai.messages.create(
             model="claude-sonnet-5-5",
-            thinking={"type": "between_tools"},
             max_tokens=512,
             messages=[{"role": "user", "content": TIPS_PROMPT.format(topic=topic)}],
         )
