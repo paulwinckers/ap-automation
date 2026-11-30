@@ -272,11 +272,12 @@ async def get_topic_tips(topic: str = Query(..., min_length=2, max_length=120)):
     ai = _get_ai()
     try:
         msg = await ai.messages.create(
-            model="claude-sonnet-4-5",
+            model="claude-sonnet-5-5",
+            thinking={"type": "between_tools"},
             max_tokens=512,
             messages=[{"role": "user", "content": TIPS_PROMPT.format(topic=topic)}],
         )
-        raw = msg.content[0].text.strip()
+        raw = next((b.text for b in msg.content if getattr(b, "type", None) == "text"), "").strip()
         start, end = raw.find("["), raw.rfind("]") + 1
         tips: list[str] = _json.loads(raw[start:end]) if start != -1 else []
         tips = [t for t in tips if isinstance(t, str)][:5]

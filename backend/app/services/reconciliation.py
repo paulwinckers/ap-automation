@@ -243,6 +243,15 @@ def _diff_statement_vs_qbo(
     }
 
 
+def _text_block(message) -> str:
+    """First text block's content — robust to a leading thinking block
+    (e.g. on Sonnet 5.5) so we never index content[0] blindly."""
+    for block in message.content:
+        if getattr(block, "type", None) == "text":
+            return block.text
+    return ""
+
+
 class ReconciliationService:
     def __init__(self):
         self._claude = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
@@ -267,7 +276,8 @@ class ReconciliationService:
             }
 
         message = await self._claude.messages.create(
-            model="claude-sonnet-4-5",
+            model="claude-sonnet-5-5",
+            thinking={"type": "between_tools"},
             max_tokens=16384,   # long statements (many line items) overflowed 4096 → truncated JSON
             messages=[{
                 "role": "user",
@@ -278,7 +288,7 @@ class ReconciliationService:
             }],
         )
 
-        raw = message.content[0].text.strip()
+        raw = _text_block(message).strip()
         logger.info(f"Statement extraction: stop_reason={message.stop_reason}, {len(raw)} chars")
 
         if raw.startswith("```"):

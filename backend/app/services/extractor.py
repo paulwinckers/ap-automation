@@ -151,6 +151,16 @@ def _detect_mime(filename: str, raw_bytes: bytes) -> str:
     return "image/jpeg"
 
 
+def _text_block(message) -> str:
+    """Return the first text block's content. Robust to models (e.g. Sonnet 5.5)
+    that may emit a thinking block before the text, so we never index content[0]
+    blindly."""
+    for block in message.content:
+        if getattr(block, "type", None) == "text":
+            return block.text
+    return ""
+
+
 class InvoiceExtractor:
     def __init__(self):
         self.client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
@@ -168,14 +178,15 @@ class InvoiceExtractor:
         plain_text = re.sub(r"\s+", " ", plain_text).strip()
         logger.info("Calling Claude for receipt extraction from HTML email body")
         message = await self.client.messages.create(
-            model="claude-sonnet-4-5",
+            model="claude-sonnet-5-5",
+            thinking={"type": "between_tools"},
             max_tokens=2048,
             messages=[{
                 "role": "user",
                 "content": f"Email body text:\n\n{plain_text[:8000]}\n\n{RECEIPT_EXTRACTION_PROMPT}",
             }],
         )
-        raw_text = message.content[0].text.strip()
+        raw_text = _text_block(message).strip()
         logger.info(f"Claude receipt extraction response: {raw_text[:300]}")
         if raw_text.startswith("```"):
             raw_text = raw_text.split("```")[1]
@@ -202,11 +213,12 @@ class InvoiceExtractor:
             file_content = {"type": "image", "source": {"type": "base64", "media_type": mime_type, "data": file_b64}}
 
         message = await self.client.messages.create(
-            model="claude-sonnet-4-5",
+            model="claude-sonnet-5-5",
+            thinking={"type": "between_tools"},
             max_tokens=2048,
             messages=[{"role": "user", "content": [file_content, {"type": "text", "text": CREDIT_MEMO_EXTRACTION_PROMPT}]}],
         )
-        raw_text = message.content[0].text.strip()
+        raw_text = _text_block(message).strip()
         logger.info(f"Claude credit memo extraction response: {raw_text[:300]}")
         if raw_text.startswith("```"):
             raw_text = raw_text.split("```")[1]
@@ -239,7 +251,8 @@ class InvoiceExtractor:
             plain_text = re.sub(r"<[^>]+>", " ", html_text)
             plain_text = re.sub(r"\s+", " ", plain_text).strip()
             message = await self.client.messages.create(
-                model="claude-sonnet-4-5",
+                model="claude-sonnet-5-5",
+                thinking={"type": "between_tools"},
                 max_tokens=2048,
                 messages=[
                     {
@@ -273,7 +286,8 @@ class InvoiceExtractor:
                 }
 
             message = await self.client.messages.create(
-                model="claude-sonnet-4-5",
+                model="claude-sonnet-5-5",
+                thinking={"type": "between_tools"},
                 max_tokens=2048,
                 messages=[
                     {
@@ -289,7 +303,7 @@ class InvoiceExtractor:
                 ],
             )
 
-        raw_text = message.content[0].text.strip()
+        raw_text = _text_block(message).strip()
         logger.info(f"Claude extraction response: {raw_text[:300]}")
 
         # Strip markdown code fences if Claude wrapped the JSON
