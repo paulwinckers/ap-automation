@@ -773,6 +773,71 @@ export async function getCustomer360ByContact(contactId: number): Promise<Custom
   return request('GET', `/customer/contact/${contactId}/360`);
 }
 
+// ── Projects board (Monday-style operational projects / checklists) ──────────────
+export type ProjectStage = 'todo' | 'working' | 'waiting' | 'stuck' | 'done';
+export interface ProjectTask {
+  id: number; project_id: number; title: string; detail: string | null;
+  assignee: string | null; assignee_user_id: number | null; due_date: string | null;
+  due_offset_days: number | null; priority: string | null; stage: ProjectStage | null;
+  status: string; sort_order: number | null; customer_key: string | null;
+  created_by?: string | null; created_at?: string | null; done_at?: string | null;
+}
+export interface Project {
+  id: number; name: string; description: string | null;
+  customer_key: string | null; customer_label: string | null;
+  owner: string | null; owner_user_id: number | null;
+  status: 'active' | 'archived'; is_template: number;
+  recurrence: 'none' | 'yearly'; recur_month: number | null; recur_day: number | null;
+  start_date: string | null; next_run_date: string | null; last_launched_at: string | null;
+  created_at: string; updated_at: string | null;
+  task_total?: number; task_done?: number; task_open?: number;
+  tasks?: ProjectTask[];
+}
+export async function listProjects(
+  opts: { status?: string; is_template?: boolean; customer_key?: string; q?: string } = {},
+): Promise<{ count: number; projects: Project[] }> {
+  const p = new URLSearchParams();
+  if (opts.status) p.set('status', opts.status);
+  if (opts.is_template !== undefined) p.set('is_template', String(opts.is_template));
+  if (opts.customer_key) p.set('customer_key', opts.customer_key);
+  if (opts.q) p.set('q', opts.q);
+  const qs = p.toString();
+  return request('GET', `/projects${qs ? `?${qs}` : ''}`);
+}
+export async function getProject(id: number): Promise<{ project: Project }> {
+  return request('GET', `/projects/${id}`);
+}
+export async function createProject(body: {
+  name: string; description?: string; customer_key?: string | null; customer_label?: string | null;
+  owner?: string | null; owner_user_id?: number | null; is_template?: boolean;
+}): Promise<{ ok: boolean; project: Project }> {
+  return request('POST', '/projects', body);
+}
+export async function patchProject(id: number, body: Record<string, unknown>): Promise<{ ok: boolean; project: Project }> {
+  return request('PATCH', `/projects/${id}`, body);
+}
+export async function duplicateProject(id: number): Promise<{ ok: boolean; project: Project; copied_tasks: number }> {
+  return request('POST', `/projects/${id}/duplicate`);
+}
+export async function deleteProject(id: number): Promise<{ ok: boolean; deleted: number; deleted_tasks: number }> {
+  return request('DELETE', `/projects/${id}`);
+}
+export async function addProjectTask(projectId: number, body: {
+  title: string; detail?: string; assignee?: string | null; assignee_user_id?: number | null;
+  due_date?: string | null; stage?: ProjectStage;
+}): Promise<{ ok: boolean; task: ProjectTask }> {
+  return request('POST', `/projects/${projectId}/tasks`, body);
+}
+export async function patchProjectTask(projectId: number, taskId: number, body: Record<string, unknown>): Promise<{ ok: boolean; task: ProjectTask }> {
+  return request('PATCH', `/projects/${projectId}/tasks/${taskId}`, body);
+}
+export async function deleteProjectTask(projectId: number, taskId: number): Promise<{ ok: boolean; deleted: number }> {
+  return request('DELETE', `/projects/${projectId}/tasks/${taskId}`);
+}
+export async function reorderProjectTasks(projectId: number, taskIds: number[]): Promise<{ ok: boolean; ordered: number }> {
+  return request('POST', `/projects/${projectId}/reorder`, { task_ids: taskIds });
+}
+
 // ── Sales activity (notes / calls / site visits + tasks + attachments) ──────────
 export interface SalesAttachment { id: number; kind: string; url: string | null; caption: string | null; file_name: string | null; }
 export interface SalesActivity {
