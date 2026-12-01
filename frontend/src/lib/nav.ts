@@ -44,6 +44,7 @@ export const OFFICE_SECTIONS: OfficeSection[] = [
   {
     section: 'Operations', area: 'operations',
     items: [
+      { path: '/projects',                       icon: '🗃️', label: 'Projects',              sub: 'Onboarding & checklists — reusable, trackable task lists' },
       { path: '/dashboards/schedule',            icon: '🗺️', label: 'Schedule',              sub: 'Sites by division & lead — day or week view' },
       { path: '/dashboards/construction/board',  icon: '📅', label: 'Construction Board',    sub: 'Crew × day board — drag jobs onto the week' },
       { path: '/dashboards/construction/plan',   icon: '🏗️', label: 'Construction Planning', sub: 'Monthly plan, prep, client emails & PHAs' },

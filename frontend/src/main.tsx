@@ -75,6 +75,8 @@ const FieldFeed              = lazy(() => import('./pages/FieldFeed'));
 const UsageAdmin             = lazy(() => import('./pages/UsageAdmin'));
 const Training               = lazy(() => import('./pages/Training'));
 const TrainingReport         = lazy(() => import('./pages/TrainingReport'));
+const Projects               = lazy(() => import('./pages/Projects'));
+const ProjectDetail          = lazy(() => import('./pages/ProjectDetail'));
 
 /** Wrap a page in the office sidebar shell */
 function Office({ children }: { children: React.ReactNode }) {
@@ -212,6 +214,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/dashboards/construction/board" element={<RequireAuth area="operations"><Office><ConstructionBoard /></Office></RequireAuth>} />
         <Route path="/dashboards/estimating"   element={<RequireAuth area="customers"><Office><EstimatingDashboard /></Office></RequireAuth>} />
         <Route path="/dashboards/activities"   element={<RequireAuth area="customers"><Office><ActivitiesDashboard /></Office></RequireAuth>} />
+        <Route path="/projects"                element={<RequireAuth area="operations"><Office><Projects /></Office></RequireAuth>} />
+        <Route path="/projects/:id"            element={<RequireAuth area="operations"><Office><ProjectDetail /></Office></RequireAuth>} />
 
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/" replace />} />

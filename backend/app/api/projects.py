@@ -1,0 +1,365 @@
+"""
+Operational projects board (Monday-style) — Phase 1: core CRUD.
+
+A *project* groups work items into a reusable checklist, optionally linked to a customer
+(→ Customer 360) and optionally repeating yearly. Its tasks ARE `sales_tasks` rows tagged
+with `project_id` (so they already flow into My Work, the agent tools, pushes, threads) plus
+a board `stage` pill and a `sort_order`. Templates (is_template=1) and recurrence columns live
+on the table now; the template/recurrence *flows* are Phase 2/3 — this file is Phase 1:
+list → drill-in, create, edit meta, archive, duplicate, delete, and task add/edit/reorder.
+
+See memory project-ops-task-board.
+"""
+import logging
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+
+from app.core.database import Database
+from app.api.auth import require_access
+from app.api.construction_plan import get_db
+from app.api.sales import _actor, _actor_id, _resolve_assignee, _user_name
+
+router = APIRouter(prefix="/projects", tags=["projects"])
+logger = logging.getLogger(__name__)
+
+STAGES = ("todo", "working", "waiting", "stuck", "done")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ── Models ────────────────────────────────────────────────────────────────────────
+
+class ProjectIn(BaseModel):
+    name:            str
+    description:     Optional[str] = None
+    customer_key:    Optional[str] = None
+    customer_label:  Optional[str] = None
+    owner:           Optional[str] = None
+    owner_user_id:   Optional[int] = None
+    is_template:     bool = False
+    start_date:      Optional[str] = None
+    recurrence:      Optional[str] = None     # none | yearly
+    recur_month:     Optional[int] = None
+    recur_day:       Optional[int] = None
+
+
+class ProjectPatch(BaseModel):
+    name:           Optional[str] = None
+    description:    Optional[str] = None
+    customer_key:   Optional[str] = None
+    customer_label: Optional[str] = None
+    owner:          Optional[str] = None
+    owner_user_id:  Optional[int] = None
+    status:         Optional[str] = None      # active | archived
+    start_date:     Optional[str] = None
+    recurrence:     Optional[str] = None
+    recur_month:    Optional[int] = None
+    recur_day:      Optional[int] = None
+
+
+class ProjectTaskIn(BaseModel):
+    title:            str
+    detail:           Optional[str] = None
+    assignee:         Optional[str] = None
+    assignee_user_id: Optional[int] = None
+    due_date:         Optional[str] = None
+    due_offset_days:  Optional[int] = None
+    stage:            Optional[str] = None     # defaults to 'todo'
+    priority:         Optional[str] = None
+
+
+class ProjectTaskPatch(BaseModel):
+    title:            Optional[str] = None
+    detail:           Optional[str] = None
+    assignee:         Optional[str] = None
+    assignee_user_id: Optional[int] = None
+    due_date:         Optional[str] = None
+    due_offset_days:  Optional[int] = None
+    stage:            Optional[str] = None
+    status:           Optional[str] = None     # open | done | cancelled
+    priority:         Optional[str] = None
+    sort_order:       Optional[int] = None
+
+
+class ReorderIn(BaseModel):
+    task_ids: list[int]                        # new order, top to bottom
+
+
+# ── Helpers ─────────────────────────────────────────────────────────────────────
+
+async def _resolve_owner(db: Database, owner: Optional[str], owner_user_id: Optional[int]):
+    """Return (owner_user_id, owner_name). An explicit id wins; else match a typed name."""
+    if owner_user_id:
+        return owner_user_id, (owner or await _user_name(db, owner_user_id))
+    if (owner or "").strip():
+        uid, name = await _resolve_assignee(db, owner)
+        return uid, name
+    return None, None
+
+
+async def _task_counts(db: Database) -> dict:
+    """Per-project task tallies (read the whole small table, aggregate in memory — D1 pattern)."""
+    counts: dict = {}
+    for t in await db._q("SELECT project_id, status, stage FROM sales_tasks WHERE project_id IS NOT NULL", []):
+        pid = t.get("project_id")
+        if pid is None:
+            continue
+        c = counts.setdefault(pid, {"total": 0, "done": 0, "open": 0})
+        if (t.get("status") or "open") == "cancelled":
+            continue
+        c["total"] += 1
+        if (t.get("status") or "open") == "done" or (t.get("stage") or "") == "done":
+            c["done"] += 1
+        else:
+            c["open"] += 1
+    return counts
+
+
+async def _get_project(db: Database, project_id: int) -> dict:
+    rows = await db._q("SELECT * FROM projects WHERE id = ?", [project_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return dict(rows[0])
+
+
+# ── Projects ──────────────────────────────────────────────────────────────────────
+
+@router.get("", dependencies=[Depends(require_access)])
+async def list_projects(status: str = "active", is_template: Optional[bool] = None,
+                        customer_key: Optional[str] = None, q: Optional[str] = None,
+                        db: Database = Depends(get_db)):
+    """Projects list for the board. Defaults to active, non-template projects. `status=all`
+    returns every status. Each row carries task progress (done/total)."""
+    rows = await db._q("SELECT * FROM projects ORDER BY COALESCE(updated_at, created_at) DESC", [])
+    counts = await _task_counts(db)
+    ql = (q or "").strip().lower()
+
+    def ok(p: dict) -> bool:
+        if status and status != "all" and (p.get("status") or "active") != status:
+            return False
+        want_tmpl = is_template
+        if want_tmpl is not None and bool(p.get("is_template")) != bool(want_tmpl):
+            return False
+        if is_template is None and bool(p.get("is_template")):
+            return False   # templates hidden from the default board unless explicitly asked for
+        if customer_key and p.get("customer_key") != customer_key:
+            return False
+        if ql and ql not in (p.get("name") or "").lower() and ql not in (p.get("customer_label") or "").lower():
+            return False
+        return True
+
+    out = []
+    for p in rows:
+        if not ok(p):
+            continue
+        c = counts.get(p["id"], {"total": 0, "done": 0, "open": 0})
+        p = dict(p)
+        p["task_total"], p["task_done"], p["task_open"] = c["total"], c["done"], c["open"]
+        out.append(p)
+    return {"count": len(out), "projects": out}
+
+
+@router.post("", dependencies=[Depends(require_access)])
+async def create_project(body: ProjectIn, user: dict = Depends(require_access), db: Database = Depends(get_db)):
+    if not (body.name or "").strip():
+        raise HTTPException(status_code=400, detail="name is required")
+    owner_id, owner_name = await _resolve_owner(db, body.owner, body.owner_user_id)
+    recurrence = body.recurrence if body.recurrence in ("none", "yearly") else "none"
+    rows = await db._q(
+        """INSERT INTO projects
+           (name, description, customer_key, customer_label, owner_user_id, owner, status,
+            is_template, recurrence, recur_month, recur_day, start_date, created_by,
+            created_by_user_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, datetime('now')) RETURNING *""",
+        [body.name.strip(), body.description, body.customer_key, body.customer_label, owner_id,
+         owner_name, 1 if body.is_template else 0, recurrence, body.recur_month, body.recur_day,
+         body.start_date, _actor(user, None), _actor_id(user, None)])
+    return {"ok": True, "project": rows[0] if rows else None}
+
+
+@router.get("/{project_id}", dependencies=[Depends(require_access)])
+async def get_project(project_id: int, db: Database = Depends(get_db)):
+    """One project with its tasks, ordered by sort_order then id."""
+    project = await _get_project(db, project_id)
+    tasks = await db._q("SELECT * FROM sales_tasks WHERE project_id = ?", [project_id])
+    tasks = sorted(tasks, key=lambda t: (t.get("sort_order") if t.get("sort_order") is not None else 1e9, t.get("id")))
+    project["tasks"] = tasks
+    done = sum(1 for t in tasks if (t.get("status") == "done" or t.get("stage") == "done") and t.get("status") != "cancelled")
+    total = sum(1 for t in tasks if t.get("status") != "cancelled")
+    project["task_total"], project["task_done"] = total, done
+    return {"project": project}
+
+
+@router.patch("/{project_id}", dependencies=[Depends(require_access)])
+async def patch_project(project_id: int, body: ProjectPatch, db: Database = Depends(get_db)):
+    await _get_project(db, project_id)
+    sets, params = ["updated_at = datetime('now')"], []
+    if body.name is not None:           sets.append("name = ?");           params.append(body.name.strip())
+    if body.description is not None:    sets.append("description = ?");    params.append(body.description)
+    if body.customer_key is not None:   sets.append("customer_key = ?");   params.append(body.customer_key or None)
+    if body.customer_label is not None: sets.append("customer_label = ?"); params.append(body.customer_label or None)
+    if body.start_date is not None:     sets.append("start_date = ?");     params.append(body.start_date or None)
+    if body.owner_user_id is not None or body.owner is not None:
+        owner_id, owner_name = await _resolve_owner(db, body.owner, body.owner_user_id)
+        sets.append("owner_user_id = ?"); params.append(owner_id)
+        sets.append("owner = ?");         params.append(owner_name)
+    if body.status is not None and body.status in ("active", "archived"):
+        sets.append("status = ?"); params.append(body.status)
+    if body.recurrence is not None and body.recurrence in ("none", "yearly"):
+        sets.append("recurrence = ?"); params.append(body.recurrence)
+    if body.recur_month is not None: sets.append("recur_month = ?"); params.append(body.recur_month or None)
+    if body.recur_day is not None:   sets.append("recur_day = ?");   params.append(body.recur_day or None)
+    params.append(project_id)
+    rows = await db._q(f"UPDATE projects SET {', '.join(sets)} WHERE id = ? RETURNING *", params)
+    return {"ok": True, "project": rows[0] if rows else None}
+
+
+@router.post("/{project_id}/duplicate", dependencies=[Depends(require_access)])
+async def duplicate_project(project_id: int, user: dict = Depends(require_access), db: Database = Depends(get_db)):
+    """Copy a project and all its tasks into a new active project (tasks reset to stage=todo/open)."""
+    src = await _get_project(db, project_id)
+    rows = await db._q(
+        """INSERT INTO projects
+           (name, description, customer_key, customer_label, owner_user_id, owner, status,
+            is_template, template_source_id, recurrence, recur_month, recur_day, start_date,
+            created_by, created_by_user_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, datetime('now')) RETURNING *""",
+        [f"{src['name']} (copy)", src.get("description"), src.get("customer_key"),
+         src.get("customer_label"), src.get("owner_user_id"), src.get("owner"),
+         src.get("id"), src.get("recurrence") or "none", src.get("recur_month"),
+         src.get("recur_day"), src.get("start_date"), _actor(user, None), _actor_id(user, None)])
+    new = rows[0] if rows else None
+    if not new:
+        raise HTTPException(status_code=500, detail="Duplicate failed")
+    tasks = await db._q("SELECT * FROM sales_tasks WHERE project_id = ?", [project_id])
+    tasks = sorted(tasks, key=lambda t: (t.get("sort_order") if t.get("sort_order") is not None else 1e9, t.get("id")))
+    for i, t in enumerate(tasks):
+        await db._x(
+            """INSERT INTO sales_tasks
+               (project_id, title, detail, assignee, assignee_user_id, due_offset_days, priority,
+                stage, status, sort_order, customer_key, created_by, created_by_user_id, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'todo', 'open', ?, ?, ?, ?, datetime('now'))""",
+            [new["id"], t.get("title"), t.get("detail"), t.get("assignee"), t.get("assignee_user_id"),
+             t.get("due_offset_days"), t.get("priority"), i, new.get("customer_key"),
+             _actor(user, None), _actor_id(user, None)])
+    return {"ok": True, "project": new, "copied_tasks": len(tasks)}
+
+
+@router.delete("/{project_id}", dependencies=[Depends(require_access)])
+async def delete_project(project_id: int, db: Database = Depends(get_db)):
+    """Hard-delete a project and its tasks (+ their threads). Confirmed in the UI."""
+    await _get_project(db, project_id)
+    task_ids = [r["id"] for r in await db._q("SELECT id FROM sales_tasks WHERE project_id = ?", [project_id])]
+    for tid in task_ids:
+        await db._x("DELETE FROM sales_task_updates WHERE task_id = ?", [tid])
+        await db._x("DELETE FROM sales_attachments WHERE parent_type = 'task' AND parent_id = ?", [tid])
+    await db._x("DELETE FROM sales_tasks WHERE project_id = ?", [project_id])
+    await db._x("DELETE FROM projects WHERE id = ?", [project_id])
+    return {"ok": True, "deleted": project_id, "deleted_tasks": len(task_ids)}
+
+
+# ── Project tasks ───────────────────────────────────────────────────────────────
+
+@router.post("/{project_id}/tasks", dependencies=[Depends(require_access)])
+async def add_project_task(project_id: int, body: ProjectTaskIn, user: dict = Depends(require_access),
+                           db: Database = Depends(get_db)):
+    """Add a task (board row) to a project. Inherits the project's customer_key."""
+    project = await _get_project(db, project_id)
+    if not (body.title or "").strip():
+        raise HTTPException(status_code=400, detail="title is required")
+    stage = body.stage if body.stage in STAGES else "todo"
+    status = "done" if stage == "done" else "open"
+    aname, aid = body.assignee, body.assignee_user_id
+    if aid and not (aname or "").strip():
+        aname = await _user_name(db, aid)
+    elif not aid and (aname or "").strip():
+        aid, aname = await _resolve_assignee(db, aname)
+    nxt = await db._q("SELECT MAX(sort_order) AS m FROM sales_tasks WHERE project_id = ?", [project_id])
+    m = nxt[0].get("m") if nxt else None     # NB: `m or -1` would be wrong when m == 0 (falsy)
+    order = (m + 1) if m is not None else 0
+    rows = await db._q(
+        """INSERT INTO sales_tasks
+           (project_id, customer_key, title, detail, assignee, assignee_user_id, due_date,
+            due_offset_days, priority, stage, status, sort_order, created_by, created_by_user_id,
+            created_at, done_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?) RETURNING *""",
+        [project_id, project.get("customer_key"), body.title.strip(), body.detail, aname, aid,
+         body.due_date, body.due_offset_days, body.priority, stage, status, order,
+         _actor(user, None), _actor_id(user, None), _now() if status == "done" else None])
+    task = rows[0] if rows else None
+    # Notify a newly-assigned portal user (same pattern as sales tasks).
+    if task and aid and aid != user.get("id"):
+        try:
+            from app.api.push import push_to_user
+            await push_to_user(aid, "New task", f"{body.title.strip()} · {project.get('name')}", "/my-work")
+        except Exception as e:
+            logger.warning(f"project task push failed: {e}")
+    return {"ok": True, "task": task}
+
+
+@router.patch("/{project_id}/tasks/{task_id}", dependencies=[Depends(require_access)])
+async def patch_project_task(project_id: int, task_id: int, body: ProjectTaskPatch,
+                             db: Database = Depends(get_db)):
+    """Update a board task — stage pill drives status (stage=done ⇒ status done)."""
+    owned = await db._q("SELECT id FROM sales_tasks WHERE id = ? AND project_id = ?", [task_id, project_id])
+    if not owned:
+        raise HTTPException(status_code=404, detail="Task not found on this project")
+    sets, params = ["updated_at = datetime('now')"], []
+    if body.title is not None:           sets.append("title = ?");           params.append(body.title.strip())
+    if body.detail is not None:          sets.append("detail = ?");          params.append(body.detail)
+    if body.due_date is not None:        sets.append("due_date = ?");        params.append(body.due_date or None)
+    if body.due_offset_days is not None: sets.append("due_offset_days = ?"); params.append(body.due_offset_days)
+    if body.priority is not None:        sets.append("priority = ?");        params.append(body.priority)
+    if body.sort_order is not None:      sets.append("sort_order = ?");      params.append(body.sort_order)
+    if body.assignee_user_id is not None:
+        sets.append("assignee_user_id = ?"); params.append(body.assignee_user_id or None)
+        sets.append("assignee = ?");         params.append(await _user_name(db, body.assignee_user_id) or body.assignee)
+    elif body.assignee is not None:
+        uid, aname = await _resolve_assignee(db, body.assignee)
+        sets.append("assignee_user_id = ?"); params.append(uid)
+        sets.append("assignee = ?");         params.append(aname)
+    # Stage is the board driver; keep status in sync. Explicit status (e.g. cancelled) also honored.
+    if body.stage is not None and body.stage in STAGES:
+        sets.append("stage = ?"); params.append(body.stage)
+        if body.status is None:
+            if body.stage == "done":
+                sets.append("status = ?");  params.append("done")
+                sets.append("done_at = ?"); params.append(_now())
+            else:
+                sets.append("status = ?");  params.append("open")
+                sets.append("done_at = ?"); params.append(None)
+    if body.status is not None and body.status in ("open", "done", "cancelled"):
+        sets.append("status = ?");  params.append(body.status)
+        sets.append("done_at = ?"); params.append(_now() if body.status == "done" else None)
+        if body.status == "done" and body.stage is None:
+            sets.append("stage = ?"); params.append("done")
+    params.append(task_id)
+    rows = await db._q(f"UPDATE sales_tasks SET {', '.join(sets)} WHERE id = ? RETURNING *", params)
+    return {"ok": True, "task": rows[0] if rows else None}
+
+
+@router.delete("/{project_id}/tasks/{task_id}", dependencies=[Depends(require_access)])
+async def delete_project_task(project_id: int, task_id: int, db: Database = Depends(get_db)):
+    owned = await db._q("SELECT id FROM sales_tasks WHERE id = ? AND project_id = ?", [task_id, project_id])
+    if not owned:
+        raise HTTPException(status_code=404, detail="Task not found on this project")
+    await db._x("DELETE FROM sales_task_updates WHERE task_id = ?", [task_id])
+    await db._x("DELETE FROM sales_attachments WHERE parent_type = 'task' AND parent_id = ?", [task_id])
+    await db._x("DELETE FROM sales_tasks WHERE id = ?", [task_id])
+    return {"ok": True, "deleted": task_id}
+
+
+@router.post("/{project_id}/reorder", dependencies=[Depends(require_access)])
+async def reorder_tasks(project_id: int, body: ReorderIn, db: Database = Depends(get_db)):
+    """Persist a new top-to-bottom order of the project's tasks."""
+    await _get_project(db, project_id)
+    valid = {r["id"] for r in await db._q("SELECT id FROM sales_tasks WHERE project_id = ?", [project_id])}
+    for i, tid in enumerate(body.task_ids):
+        if tid in valid:
+            await db._x("UPDATE sales_tasks SET sort_order = ?, updated_at = datetime('now') WHERE id = ?", [i, tid])
+    return {"ok": True, "ordered": len([t for t in body.task_ids if t in valid])}
