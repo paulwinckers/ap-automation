@@ -82,6 +82,7 @@ _RULES: list[tuple[str, str, Optional[object]]] = [
     ("*", "/dashboard/activities", "customers"),
     ("*", "/dashboard/sales/pipeline", "customers"),
     # Operations
+    ("*", "/projects", "operations"),    # operational projects board (Monday-style)
     ("*", "/construction", "operations"),
     ("*", "/checkin", "operations"),
     ("*", "/schedule", "operations"),

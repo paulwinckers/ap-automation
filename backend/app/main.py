@@ -64,6 +64,7 @@ from app.api.usage import router as usage_router
 from app.api.mail_drafts import router as mail_drafts_router
 from app.api.visit_recaps import router as visit_recaps_router, start_visit_recap_scheduler, stop_visit_recap_scheduler
 from app.api.training import router as training_router
+from app.api.projects import router as projects_router
 from app.core.config import settings
 from app.core.database import Database, close_shared_backend
 from app.services.qbo import qbo_auth_router
@@ -673,6 +674,32 @@ async def lifespan(app: FastAPI):
                 PRIMARY KEY (user_id, course_id)
             )
         """,
+        # Operational projects board (Monday-style). A project groups sales_tasks
+        # (via sales_tasks.project_id); is_template=1 rows are reusable checklists.
+        "projects": """
+            CREATE TABLE IF NOT EXISTS projects (
+                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                name               TEXT NOT NULL,
+                description        TEXT,
+                customer_key       TEXT,                           -- company:/contact: → Customer 360 (null = internal)
+                customer_label     TEXT,                           -- denormalized display name for the customer pill
+                owner_user_id      INTEGER,                        -- directory identity of the owner
+                owner              TEXT,                           -- display name
+                status             TEXT NOT NULL DEFAULT 'active',  -- active | archived
+                is_template        INTEGER NOT NULL DEFAULT 0,      -- 1 = reusable template, not a live project
+                template_source_id INTEGER,                        -- the template this was launched from (if any)
+                recurrence         TEXT NOT NULL DEFAULT 'none',    -- none | yearly
+                recur_month        INTEGER,                        -- 1-12 (yearly)
+                recur_day          INTEGER,                        -- 1-31 (yearly)
+                next_run_date      TEXT,                           -- YYYY-MM-DD next launch reminder
+                last_launched_at   TEXT,
+                start_date         TEXT,                           -- anchors due-date offsets on launch
+                created_by         TEXT,
+                created_by_user_id INTEGER,
+                created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at         TEXT
+            )
+        """,
     }
     for tbl, ddl in _ENSURE_TABLES.items():
         try:
@@ -718,6 +745,12 @@ async def lifespan(app: FastAPI):
         ("sales_tasks", "blocks_task_id", "ALTER TABLE sales_tasks ADD COLUMN blocks_task_id INTEGER"),
         ("sales_tasks", "waiting_on",     "ALTER TABLE sales_tasks ADD COLUMN waiting_on TEXT"),
         ("sales_tasks", "waiting_until",  "ALTER TABLE sales_tasks ADD COLUMN waiting_until TEXT"),
+        # Projects board: group a task under a project, give it a board stage pill, a template
+        # due-offset ("due N days after project start"), and an order within the project.
+        ("sales_tasks", "project_id",      "ALTER TABLE sales_tasks ADD COLUMN project_id INTEGER"),
+        ("sales_tasks", "stage",           "ALTER TABLE sales_tasks ADD COLUMN stage TEXT"),
+        ("sales_tasks", "due_offset_days", "ALTER TABLE sales_tasks ADD COLUMN due_offset_days INTEGER"),
+        ("sales_tasks", "sort_order",      "ALTER TABLE sales_tasks ADD COLUMN sort_order INTEGER"),
         ("sales_activities", "created_by_user_id", "ALTER TABLE sales_activities ADD COLUMN created_by_user_id INTEGER"),
         # sales_activities.external_id — Graph message id for email auto-capture dedupe (unique index below).
         ("sales_activities", "external_id", "ALTER TABLE sales_activities ADD COLUMN external_id TEXT"),
@@ -985,3 +1018,4 @@ app.include_router(usage_router)
 app.include_router(mail_drafts_router)
 app.include_router(visit_recaps_router)
 app.include_router(training_router)
+app.include_router(projects_router)
