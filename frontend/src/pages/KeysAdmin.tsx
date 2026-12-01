@@ -47,7 +47,7 @@ function printLabel(key: KeyEntry) {
   const qr  = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(url)}`;
   const w = window.open('', '_blank', 'width=400,height=500');
   w?.document.write(`<!DOCTYPE html><html><head><title>${key.name}</title>
-    <style>body{font-family:sans-serif;text-align:center;padding:20px}
+    <style>body{font-family:Calibri,"Carlito",Arial,sans-serif;text-align:center;padding:20px}
     img{width:250px;height:250px} h2{font-size:18px;margin:12px 0 4px}
     p{color:#666;font-size:13px;margin:0}</style></head><body>
     <img src="${qr}" />
@@ -147,7 +147,7 @@ function printLabelSheet(selectedKeys: KeyEntry[], format: LabelFormat) {
   }
   body {
     width: ${format.pageW};
-    font-family: Arial, Helvetica, sans-serif;
+    font-family: Calibri, "Carlito", Arial, sans-serif;
     padding-top: ${format.marginTop};
     padding-left: ${format.marginLeft};
   }
@@ -599,7 +599,7 @@ export default function KeysAdmin() {
     minHeight: '100vh',
     background: BG,
     color: '#fff',
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     padding: '24px',
   };
 

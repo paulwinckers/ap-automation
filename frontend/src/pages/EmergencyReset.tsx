@@ -50,7 +50,7 @@ export default function EmergencyReset() {
     <div style={{
       minHeight: '100vh', background: '#0f172a',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      padding: 24, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      padding: 24, fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       <div style={{ width: '100%', maxWidth: 400 }}>
         <div style={{ textAlign: 'center', marginBottom: 32 }}>

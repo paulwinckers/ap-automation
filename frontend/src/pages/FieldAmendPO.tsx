@@ -17,7 +17,7 @@ import {
 type Step = 'loading' | 'select-po' | 'select-vendor' | 'confirm' | 'submitting' | 'success' | 'error';
 
 const S: Record<string, React.CSSProperties> = {
-  page:    { minHeight: '100vh', background: '#0f172a', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', padding: '0 0 40px' },
+  page:    { minHeight: '100vh', background: '#0f172a', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', padding: '0 0 40px' },
   header:  { background: '#1e293b', borderBottom: '1px solid #334155', padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, position: 'sticky', top: 0, zIndex: 10 },
   logo:    { height: 32, objectFit: 'contain' as const },
   title:   { color: '#fff', fontWeight: 700, fontSize: 16, flex: 1 },

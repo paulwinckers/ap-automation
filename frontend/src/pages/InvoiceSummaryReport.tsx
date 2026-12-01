@@ -130,7 +130,7 @@ const BORDER     = '#e2e8f0';
 const TH_BG      = '#f1f5f9';
 
 const S = {
-  page:        { fontFamily: 'Inter, system-ui, sans-serif', background: '#f8fafc', minHeight: '100vh', padding: '0 0 60px' } as React.CSSProperties,
+  page:        { fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', background: '#f8fafc', minHeight: '100vh', padding: '0 0 60px' } as React.CSSProperties,
   header:      { background: DARK_GREEN, color: '#fff', padding: '18px 32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' } as React.CSSProperties,
   headerTitle: { fontSize: 20, fontWeight: 700, margin: 0 } as React.CSSProperties,
   headerSub:   { fontSize: 13, color: '#a7c4b5', marginTop: 2 } as React.CSSProperties,

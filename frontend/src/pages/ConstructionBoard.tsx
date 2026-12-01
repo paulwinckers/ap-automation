@@ -490,7 +490,7 @@ export default function ConstructionBoard() {
   );
 
   return (
-    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#f8fafc', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', overflow: 'hidden' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#f8fafc', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', overflow: 'hidden' }}>
       {/* Pinned top pane — header controls + revenue strip stay in view while the schedule scrolls below */}
       <div style={{ flexShrink: 0, padding: '20px 20px 12px', borderBottom: '1px solid #e5e7eb', boxShadow: '0 2px 6px rgba(15,23,42,0.04)', zIndex: 5 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>

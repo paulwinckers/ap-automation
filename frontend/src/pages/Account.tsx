@@ -59,7 +59,7 @@ export default function Account() {
   return (
     <div style={{
       padding: 'clamp(16px, 4vw, 32px)', maxWidth: 520,
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       <div style={{ color: '#fff', fontWeight: 700, fontSize: 22, marginBottom: 24 }}>My account</div>
 

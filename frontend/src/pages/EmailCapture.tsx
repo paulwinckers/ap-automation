@@ -93,7 +93,7 @@ export default function EmailCapture() {
   const mbxCount = parsedMailboxes().length;
 
   return (
-    <div style={{ padding: 32, maxWidth: 860, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}>
+    <div style={{ padding: 32, maxWidth: 860, fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' }}>
       <div style={{ marginBottom: 24 }}>
         <div style={{ color: '#fff', fontWeight: 700, fontSize: 22 }}>Sales Email Capture</div>
         <div style={{ color: '#64748b', fontSize: 13, marginTop: 4, maxWidth: 640 }}>

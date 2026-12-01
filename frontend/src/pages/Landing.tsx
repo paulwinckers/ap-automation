@@ -29,7 +29,7 @@ export default function Landing() {
       minHeight: '100vh', background: '#0f172a',
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       padding: '24px 16px',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       <div style={{ textAlign: 'center', marginBottom: 36 }}>
         <img src="/darios-logo.png" alt="Darios Landscaping" style={{ height: 80, objectFit: 'contain' }} />

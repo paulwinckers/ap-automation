@@ -296,7 +296,7 @@ export default function Customer360Page() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f8fafc', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', padding: 20 }}>
+    <div style={{ minHeight: '100vh', background: '#f8fafc', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', padding: 20 }}>
       <div style={{ maxWidth: 1100, margin: '0 auto' }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a' }}>👤 Customer 360</h1>
         <p style={{ margin: '3px 0 14px', color: '#6b7280', fontSize: 13 }}>Everything on one customer — all jobs across divisions, plus the portal activity we've attached.</p>

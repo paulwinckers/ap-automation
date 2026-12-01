@@ -438,7 +438,7 @@ export default function UserAdmin() {
   return (
     <div style={{
       padding: 32, maxWidth: 860,
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       <div style={{ marginBottom: 28 }}>
         <div style={{ color: '#fff', fontWeight: 700, fontSize: 22 }}>User Management</div>

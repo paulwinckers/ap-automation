@@ -247,7 +247,7 @@ export default function PropertyLookup() {
     <div style={{
       minHeight: '100vh',
       background: '#f1f5f9',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       {/* Header */}
       <div style={{

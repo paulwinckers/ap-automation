@@ -157,7 +157,7 @@ export default function CustomerDashboard() {
   const isThisWeek = weekStart === weekStartOf(ymd(new Date()));
 
   return (
-    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', padding: '28px 28px 60px' }}>
+    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', padding: '28px 28px 60px' }}>
       {/* Print rules: hide app chrome + controls, expand content */}
       <style>{`
         @media print {

@@ -39,7 +39,7 @@ import {
 type Step = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 const S: React.CSSProperties = {
-  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
 };
 const BG   = '#0f172a';
 const CARD = '#1e293b';

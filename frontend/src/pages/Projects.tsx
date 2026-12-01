@@ -120,7 +120,7 @@ function NewProjectModal({ assignees, onClose, onCreated }: {
          onClick={onClose}>
       <div style={{ background: '#fff', borderRadius: 12, padding: 24, width: 'min(560px, 100%)', marginTop: 40 }}
            onClick={e => e.stopPropagation()}>
-        <h2 style={{ margin: '0 0 16px', fontSize: 20 }}>New project</h2>
+        <h2 style={{ margin: '0 0 16px', fontSize: 20 }}>New Ops Task</h2>
         <div style={{ display: 'grid', gap: 14 }}>
           <label style={{ display: 'grid', gap: 4 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>Name</span>
@@ -150,7 +150,7 @@ function NewProjectModal({ assignees, onClose, onCreated }: {
           {err && <div style={{ color: '#991b1b', fontSize: 13 }}>{err}</div>}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
             <button style={btn} onClick={onClose} disabled={busy}>Cancel</button>
-            <button style={btnPrimary} onClick={save} disabled={busy}>{busy ? 'Creating…' : 'Create project'}</button>
+            <button style={btnPrimary} onClick={save} disabled={busy}>{busy ? 'Creating…' : 'Create Ops Task'}</button>
           </div>
         </div>
       </div>
@@ -190,7 +190,7 @@ export default function Projects() {
 
   const doDuplicate = async (p: Project) => {
     setMenuFor(null);
-    try { const r = await duplicateProject(p.id); nav(`/projects/${r.project.id}`); }
+    try { const r = await duplicateProject(p.id); nav(`/ops-tasks/${r.project.id}`); }
     catch (e) { alert((e as Error).message); }
   };
   const doArchive = async (p: Project) => {
@@ -200,7 +200,7 @@ export default function Projects() {
   };
   const doDelete = async (p: Project) => {
     setMenuFor(null);
-    if (!window.confirm(`Delete "${p.name}" and all its tasks? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete "${p.name}" and all its steps? This cannot be undone.`)) return;
     try { await deleteProject(p.id); load(); }
     catch (e) { alert((e as Error).message); }
   };
@@ -215,12 +215,12 @@ export default function Projects() {
     <div style={{ maxWidth: 1000, margin: '0 auto', padding: '8px 4px 60px' }} onClick={() => setMenuFor(null)}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 6 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 24 }}>🗃️ Projects</h1>
+          <h1 style={{ margin: 0, fontSize: 24 }}>🗃️ Ops Tasks</h1>
           <p style={{ margin: '4px 0 0', color: '#6b7280', fontSize: 14 }}>
-            Reusable checklists & onboarding — grouped tasks that flow into everyone’s My Work.
+            Reusable checklists & onboarding — grouped steps that flow into everyone’s My Work.
           </p>
         </div>
-        <button style={btnPrimary} onClick={() => setShowNew(true)}>+ New project</button>
+        <button style={btnPrimary} onClick={() => setShowNew(true)}>+ New Ops Task</button>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '16px 0' }}>
@@ -231,7 +231,7 @@ export default function Projects() {
         ))}
         <button style={chip(templates)} onClick={() => setTemplates(t => !t)} title="Reusable templates">🧩 Templates</button>
         <div style={{ flex: 1, minWidth: 180 }}>
-          <input style={input} placeholder="Search projects…" value={q} onChange={e => setQ(e.target.value)} />
+          <input style={input} placeholder="Search Ops Tasks…" value={q} onChange={e => setQ(e.target.value)} />
         </div>
       </div>
 
@@ -240,9 +240,9 @@ export default function Projects() {
       {!loading && !err && filtered.length === 0 && (
         <div style={{ textAlign: 'center', color: '#6b7280', padding: '48px 20px', border: '1px dashed #d1d5db', borderRadius: 12 }}>
           <div style={{ fontSize: 15, marginBottom: 8 }}>
-            {templates ? 'No templates yet.' : q ? 'No projects match your search.' : 'No projects yet.'}
+            {templates ? 'No templates yet.' : q ? 'No Ops Tasks match your search.' : 'No Ops Tasks yet.'}
           </div>
-          {!templates && <button style={btnPrimary} onClick={() => setShowNew(true)}>+ Create your first project</button>}
+          {!templates && <button style={btnPrimary} onClick={() => setShowNew(true)}>+ Create your first Ops Task</button>}
         </div>
       )}
 
@@ -250,7 +250,7 @@ export default function Projects() {
         {filtered.map(p => (
           <div key={p.id} style={{ border: '1px solid #e5e7eb', borderRadius: 12, padding: 14, background: '#fff',
                                     display: 'flex', alignItems: 'center', gap: 14, position: 'relative' }}>
-            <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={() => nav(`/projects/${p.id}`)}>
+            <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={() => nav(`/ops-tasks/${p.id}`)}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 700, fontSize: 16 }}>{p.name}</span>
                 {!!p.is_template && <span style={{ background: '#f3e8ff', color: '#6b21a8', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700 }}>TEMPLATE</span>}
@@ -276,7 +276,7 @@ export default function Projects() {
                               borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,0.12)', zIndex: 30, minWidth: 160 }}
                      onClick={e => e.stopPropagation()}>
                   {[
-                    { label: 'Open', fn: () => nav(`/projects/${p.id}`) },
+                    { label: 'Open', fn: () => nav(`/ops-tasks/${p.id}`) },
                     { label: 'Duplicate', fn: () => doDuplicate(p) },
                     { label: p.status === 'archived' ? 'Unarchive' : 'Archive', fn: () => doArchive(p) },
                     { label: 'Delete', fn: () => doDelete(p), danger: true },
@@ -295,7 +295,7 @@ export default function Projects() {
 
       {showNew && (
         <NewProjectModal assignees={assignees} onClose={() => setShowNew(false)}
-                         onCreated={(p) => { setShowNew(false); nav(`/projects/${p.id}`); }} />
+                         onCreated={(p) => { setShowNew(false); nav(`/ops-tasks/${p.id}`); }} />
       )}
     </div>
   );

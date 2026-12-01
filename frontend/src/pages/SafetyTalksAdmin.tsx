@@ -213,7 +213,7 @@ export default function SafetyTalksAdmin() {
   const COL_COUNT = 7;
 
   return (
-    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
+    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' }}>
 
       {/* Header */}
       <div style={{ padding: '20px 28px 0' }}>

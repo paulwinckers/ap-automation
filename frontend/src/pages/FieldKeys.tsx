@@ -33,7 +33,7 @@ function fmtTs(ts: string | null): string {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const S: Record<string, any> = {
-  page:     { minHeight: '100vh', background: '#0f172a', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', paddingBottom: 40 },
+  page:     { minHeight: '100vh', background: '#0f172a', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', paddingBottom: 40 },
   header:   { background: '#1e293b', borderBottom: '1px solid #334155', padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, position: 'sticky', top: 0, zIndex: 10 },
   logo:     { height: 32, objectFit: 'contain' as const },
   title:    { color: '#fff', fontWeight: 700, fontSize: 16, flex: 1 },

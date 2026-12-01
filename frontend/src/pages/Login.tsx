@@ -44,7 +44,7 @@ export default function Login() {
       alignItems: 'center',
       justifyContent: 'center',
       padding: 24,
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       <div style={{ width: '100%', maxWidth: 380 }}>
 

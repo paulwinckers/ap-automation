@@ -1314,7 +1314,7 @@ export default function ConstructionPlan() {
   return (
     <div style={{
       minHeight: '100vh', background: '#f8fafc',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
       padding: '24px 20px',
     }}>
       {/* Header */}

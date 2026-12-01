@@ -414,7 +414,7 @@ export default function ProjectHazardAssessment({
   const hazGroups = Array.from(new Set(p.hazards.map(h => h.group)));
 
   return (
-    <div style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', position: 'relative', paddingBottom: 80 }}>
+    <div style={{ fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', position: 'relative', paddingBottom: 80 }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
         <div style={{ fontSize: 18, fontWeight: 800, color: '#111827' }}>🦺 Project Hazard Assessment</div>
@@ -756,7 +756,7 @@ function buildPrintHtml(p: Payload, meta: { pha_number: string | null; status: s
   return `<!doctype html><html><head><meta charset="utf-8"><title>PHA ${esc(meta.pha_number || '')}</title>
   <style>
     @page { margin: 16mm; }
-    body { font-family: -apple-system, Arial, sans-serif; color: #111; font-size: 12px; line-height: 1.4; }
+    body { font-family: Calibri, "Carlito", Arial, sans-serif; color: #111; font-size: 12px; line-height: 1.4; }
     h1 { font-size: 18px; color: #1A5376; margin: 0 0 2px; }
     h2 { font-size: 13px; color: #fff; background: #1A5376; padding: 5px 9px; border-radius: 4px; margin: 16px 0 8px; }
     .sub { color: #555; font-size: 12px; margin: 0 0 4px; }

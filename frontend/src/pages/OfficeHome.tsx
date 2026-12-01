@@ -76,7 +76,7 @@ export default function OfficeHome() {
   return (
     <div style={{
       background: '#f8fafc', minHeight: '100vh', padding: '32px 28px',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       <div style={{ maxWidth: 860 }}>
         <h1 style={{ margin: '0 0 20px', fontSize: 24, fontWeight: 800, color: '#111827' }}>

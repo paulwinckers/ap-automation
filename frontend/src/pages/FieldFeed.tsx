@@ -87,7 +87,7 @@ export default function FieldFeed() {
 
   return (
     <div style={{ minHeight: '100vh', background: '#0f172a', padding: '18px 14px 24px',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}>
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' }}>
       <div style={{ maxWidth: 520, margin: '0 auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div style={{ color: '#fff', fontSize: 22, fontWeight: 800 }}>💬 Feed</div>

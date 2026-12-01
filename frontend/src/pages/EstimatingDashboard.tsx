@@ -557,7 +557,7 @@ export default function EstimatingDashboard() {
     acc + sp.stages.flatMap(st => st.opportunities).filter(matchesFilters).length, 0);
 
   return (
-    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
+    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' }}>
 
       {/* Non-sticky header + phase tiles */}
       <div style={{ padding: '24px 28px 0' }}>

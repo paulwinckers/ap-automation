@@ -27,7 +27,7 @@ export default function RequireAuth({ children, area }: { children: React.ReactN
   if (area && !hasArea(area)) {
     const label = AREAS.find(a => a.key === area)?.label ?? area;
     return (
-      <div style={{ padding: 48, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', color: '#334155' }}>
+      <div style={{ padding: 48, fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', color: '#334155' }}>
         <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 8 }}>You don't have access to {label}</div>
         <div style={{ fontSize: 14, marginBottom: 16 }}>Ask an admin to add {label} to your account on the Users page.</div>
         <Link to="/my-work" style={{ color: '#2563eb', fontSize: 14 }}>Go to My Action Items</Link>

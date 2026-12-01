@@ -555,7 +555,7 @@ function RR({ label, value, color, mapsLink }: { label: string; value: string; c
 }
 
 const S: Record<string, React.CSSProperties> = {
-  phone:{maxWidth:430,margin:'0 auto',minHeight:'100vh',background:'#f4f6f9',display:'flex',flexDirection:'column',fontFamily:"'DM Sans',sans-serif"},
+  phone:{maxWidth:430,margin:'0 auto',minHeight:'100vh',background:'#f4f6f9',display:'flex',flexDirection:'column',fontFamily:'"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif'},
   header:{background:'#1e3a2f',color:'#fff',padding:'16px 20px 20px',flexShrink:0},
   headerTop:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:4},
   hsub:{fontSize:13,opacity:.8},

@@ -165,7 +165,7 @@ export default function ProjectDetail() {
     catch (e) { alert((e as Error).message); }
   };
   const removeTask = async (t: ProjectTask) => {
-    if (!window.confirm(`Delete task "${t.title}"?`)) return;
+    if (!window.confirm(`Delete step "${t.title}"?`)) return;
     try { await deleteProjectTask(pid, t.id); await load(); }
     catch (e) { alert((e as Error).message); }
   };
@@ -186,20 +186,20 @@ export default function ProjectDetail() {
     catch (e) { alert((e as Error).message); }
   };
   const doDuplicate = async () => {
-    try { const r = await duplicateProject(pid); nav(`/projects/${r.project.id}`); }
+    try { const r = await duplicateProject(pid); nav(`/ops-tasks/${r.project.id}`); }
     catch (e) { alert((e as Error).message); }
   };
   const doDelete = async () => {
     if (!project) return;
-    if (!window.confirm(`Delete "${project.name}" and all its tasks? This cannot be undone.`)) return;
-    try { await deleteProject(pid); nav('/projects'); }
+    if (!window.confirm(`Delete "${project.name}" and all its steps? This cannot be undone.`)) return;
+    try { await deleteProject(pid); nav('/ops-tasks'); }
     catch (e) { alert((e as Error).message); }
   };
 
   if (loading) return <div style={{ padding: 40, color: '#6b7280' }}>Loading…</div>;
   if (err) return (
     <div style={{ maxWidth: 820, margin: '0 auto', padding: 20 }}>
-      <Link to="/projects" style={{ color: '#2563eb', textDecoration: 'none' }}>← Projects</Link>
+      <Link to="/ops-tasks" style={{ color: '#2563eb', textDecoration: 'none' }}>← Ops Tasks</Link>
       <div style={{ color: '#991b1b', padding: 12, background: '#fef2f2', borderRadius: 8, marginTop: 12 }}>{err}</div>
     </div>
   );
@@ -210,7 +210,7 @@ export default function ProjectDetail() {
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto', padding: '8px 4px 80px' }}>
-      <Link to="/projects" style={{ color: '#2563eb', textDecoration: 'none', fontSize: 14 }}>← Projects</Link>
+      <Link to="/ops-tasks" style={{ color: '#2563eb', textDecoration: 'none', fontSize: 14 }}>← Ops Tasks</Link>
 
       {/* ---- Meta ---- */}
       <div style={{ border: '1px solid #e5e7eb', borderRadius: 12, padding: 20, marginTop: 12, background: '#fff' }}>
@@ -253,11 +253,11 @@ export default function ProjectDetail() {
         )}
       </div>
 
-      {/* ---- Tasks ---- */}
-      <h2 style={{ fontSize: 18, margin: '24px 0 12px' }}>Tasks</h2>
+      {/* ---- Steps ---- */}
+      <h2 style={{ fontSize: 18, margin: '24px 0 12px' }}>Steps</h2>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-        <input style={{ ...input, flex: 2, minWidth: 200 }} placeholder="Add a task…" value={newTitle}
+        <input style={{ ...input, flex: 2, minWidth: 200 }} placeholder="Add a step…" value={newTitle}
                onChange={e => setNewTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addTask(); }} />
         <select style={{ ...input, flex: 1, minWidth: 130, width: 'auto' }} value={newAssignee} onChange={e => setNewAssignee(e.target.value)}>
           <option value="">Owner…</option>
@@ -269,7 +269,7 @@ export default function ProjectDetail() {
 
       {tasks.length === 0 ? (
         <div style={{ textAlign: 'center', color: '#6b7280', padding: '36px 20px', border: '1px dashed #d1d5db', borderRadius: 12 }}>
-          No tasks yet — add the first one above.
+          No steps yet — add the first one above.
         </div>
       ) : (
         <div style={{ display: 'grid', gap: 8 }}>

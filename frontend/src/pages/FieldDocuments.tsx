@@ -124,7 +124,7 @@ export default function FieldDocuments() {
 
   const wrap: React.CSSProperties = {
     minHeight: '100vh', background: BG,
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     padding: '0 0 40px',
   };
 

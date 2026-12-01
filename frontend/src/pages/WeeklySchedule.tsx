@@ -184,7 +184,7 @@ export default function WeeklySchedule() {
   return (
     <div style={{
       background: '#f8fafc', minHeight: '100vh',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
       padding: '28px 28px 60px',
     }}>
       <div style={{ maxWidth: 1300, margin: '0 auto' }}>

@@ -83,7 +83,7 @@ export default function EmailSettings() {
   if (!s) return <div style={{ padding: 40, color: '#b91c1c' }}>{msg || 'Could not load settings.'}</div>;
 
   return (
-    <div style={{ padding: '24px 20px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}>
+    <div style={{ padding: '24px 20px', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' }}>
       <div style={{ maxWidth: 760, margin: '0 auto' }}>
         <h1 style={{ margin: '0 0 4px', fontSize: 22, fontWeight: 800, color: '#0f172a' }}>✉️ Email Settings</h1>
         <p style={{ margin: '0 0 20px', color: '#6b7280', fontSize: 13 }}>

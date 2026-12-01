@@ -489,7 +489,7 @@ export default function APDashboard() {
 
   const styles = {
     page: {
-      fontFamily: "'Inter', system-ui, sans-serif",
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
       background: '#f8fafc',
       minHeight: '100vh',
       color: '#1e293b',

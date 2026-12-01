@@ -46,7 +46,7 @@ export default function FieldSafetyMeetings() {
 
   const wrap: React.CSSProperties = {
     minHeight: '100vh', background: BG,
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', paddingBottom: 40,
+    fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', paddingBottom: 40,
   };
 
   // ── Reading view ──

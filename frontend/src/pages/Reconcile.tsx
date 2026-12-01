@@ -390,7 +390,7 @@ export default function Reconcile() {
   };
 
   return (
-    <div style={{ fontFamily: 'Inter,Arial,sans-serif', background: '#f8fafc', minHeight: '100vh' }}>
+    <div style={{ fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', background: '#f8fafc', minHeight: '100vh' }}>
       {/* Header */}
       <div style={{ background: '#1e3a2f', padding: '16px 32px', display: 'flex', alignItems: 'center', gap: 16 }}>
         <img src="/darios-logo.png" alt="Dario's" style={{ height: 36 }} />

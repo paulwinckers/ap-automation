@@ -13,9 +13,13 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Dario's Landscape Services</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- Carlito: open-source, metric-compatible with Calibri (same letterforms & widths). -->
+    <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet">
     <style>
       *, *::before, *::after { box-sizing: border-box; }
+      :root { --app-font: "Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif; }
+      html, body { font-family: var(--app-font); }
       body { margin: 0; padding: 0; background: #f4f6f9; -webkit-font-smoothing: antialiased; }
     </style>
   </head>

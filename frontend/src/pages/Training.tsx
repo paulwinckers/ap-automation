@@ -17,7 +17,7 @@ const C = {
 };
 const display = '"Archivo", "Arial Narrow", Arial, sans-serif';
 
-const page: CSSProperties = { minHeight: '100vh', background: C.bg, color: C.fg, fontFamily: 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif', fontSize: 16, lineHeight: 1.6 };
+const page: CSSProperties = { minHeight: '100vh', background: C.bg, color: C.fg, fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', fontSize: 16, lineHeight: 1.6 };
 const wrap: CSSProperties = { maxWidth: 780, margin: '0 auto', padding: '20px 16px 64px' };
 const card: CSSProperties = { background: C.surface, border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, minWidth: 0 };
 const eyebrow: CSSProperties = { fontFamily: display, fontSize: 12, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#6f9645' };

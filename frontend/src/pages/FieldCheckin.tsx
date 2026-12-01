@@ -463,7 +463,7 @@ const SHELL: React.CSSProperties = {
   minHeight: '100vh',
   background: '#0f172a',
   padding: '16px 12px 48px',
-  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
 };
 
 const CARD: React.CSSProperties = {

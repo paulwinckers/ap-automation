@@ -40,7 +40,7 @@ export default function SafetyPHAAdmin() {
   // Detail / editor view
   if (openId != null || creating) {
     return (
-      <div style={{ padding: '20px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', maxWidth: 1000, margin: '0 auto' }}>
+      <div style={{ padding: '20px', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', maxWidth: 1000, margin: '0 auto' }}>
         <button onClick={() => { setOpenId(null); setCreating(false); load(); }}
           style={{ marginBottom: 16, padding: '8px 16px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', color: '#374151', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
           ← Back to PHA log
@@ -51,7 +51,7 @@ export default function SafetyPHAAdmin() {
   }
 
   return (
-    <div style={{ padding: '24px 20px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}>
+    <div style={{ padding: '24px 20px', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' }}>
       <div style={{ maxWidth: 1100, margin: '0 auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 6 }}>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a' }}>🦺 Project Hazard Assessments</h1>

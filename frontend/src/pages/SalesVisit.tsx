@@ -118,7 +118,7 @@ export default function SalesVisit() {
   }
 
   const page = (kids: React.ReactNode) => (
-    <div style={{ minHeight: '100vh', background: '#f8fafc', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', padding: 20 }}>
+    <div style={{ minHeight: '100vh', background: '#f8fafc', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', padding: 20 }}>
       <div style={{ maxWidth: 520, margin: '0 auto' }}>{kids}</div>
     </div>
   );

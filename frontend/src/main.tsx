@@ -112,7 +112,7 @@ class ChunkErrorBoundary extends React.Component<{ children: React.ReactNode }, 
   render() {
     if (this.state.failed) {
       return (
-        <div style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', color: '#374151' }}>
+        <div style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', color: '#374151' }}>
           <div>This page didn’t finish loading.</div>
           <button onClick={() => window.location.reload()} style={{ padding: '9px 18px', borderRadius: 8, border: 'none', background: '#1A5376', color: '#fff', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}>Reload</button>
         </div>
@@ -214,8 +214,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/dashboards/construction/board" element={<RequireAuth area="operations"><Office><ConstructionBoard /></Office></RequireAuth>} />
         <Route path="/dashboards/estimating"   element={<RequireAuth area="customers"><Office><EstimatingDashboard /></Office></RequireAuth>} />
         <Route path="/dashboards/activities"   element={<RequireAuth area="customers"><Office><ActivitiesDashboard /></Office></RequireAuth>} />
-        <Route path="/projects"                element={<RequireAuth area="operations"><Office><Projects /></Office></RequireAuth>} />
-        <Route path="/projects/:id"            element={<RequireAuth area="operations"><Office><ProjectDetail /></Office></RequireAuth>} />
+        <Route path="/ops-tasks"               element={<RequireAuth area="operations"><Office><Projects /></Office></RequireAuth>} />
+        <Route path="/ops-tasks/:id"           element={<RequireAuth area="operations"><Office><ProjectDetail /></Office></RequireAuth>} />
 
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/" replace />} />

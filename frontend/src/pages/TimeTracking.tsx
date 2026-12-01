@@ -1971,7 +1971,7 @@ export default function TimeTracking() {
   return (
     <div style={{
       minHeight: '100vh', background: '#f1f5f9',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
       maxWidth: 480, margin: '0 auto',
     }}>
 

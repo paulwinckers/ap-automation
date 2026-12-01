@@ -95,7 +95,7 @@ function userName(): string {
 }
 
 const S: Record<string, React.CSSProperties> = {
-  page:   { minHeight: '100vh', background: '#0f172a', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', padding: '0 0 48px' },
+  page:   { minHeight: '100vh', background: '#0f172a', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif', padding: '0 0 48px' },
   header: { background: 'linear-gradient(135deg,#1e3a8a,#1d4ed8)', padding: '14px 16px', display: 'flex', alignItems: 'center', gap: 12, position: 'sticky', top: 0, zIndex: 10 },
   logo:   { height: 30, objectFit: 'contain' as const },
   title:  { color: '#fff', fontWeight: 800, fontSize: 17, flex: 1 },

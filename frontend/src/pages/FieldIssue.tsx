@@ -707,7 +707,7 @@ export default function FieldIssue() {
     <div style={{
       minHeight: '100vh',
       background: DARK,
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
       maxWidth: 480, margin: '0 auto',
     }}>
       {/* Header bar */}

@@ -71,7 +71,7 @@ export default function DashboardsIndex() {
   return (
     <div style={{
       background: '#f8fafc', minHeight: '100vh',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
       padding: '32px 28px',
     }}>
       <h1 style={{ margin: '0 0 6px', fontSize: 24, fontWeight: 800, color: '#111827' }}>

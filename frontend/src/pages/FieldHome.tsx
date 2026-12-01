@@ -21,7 +21,7 @@ export default function FieldHome() {
     <div style={{
       minHeight: '100vh', background: '#0f172a',
       padding: '20px 16px 32px',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
     }}>
       {isSnowSeason() && <Snow />}
       <div style={{ maxWidth: 440, margin: '0 auto' }}>

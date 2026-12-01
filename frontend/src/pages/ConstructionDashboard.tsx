@@ -577,7 +577,7 @@ export default function ConstructionDashboard() {
     (data?.in_queue.job_count      ?? 0);
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f1f5f9', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+    <div style={{ minHeight: '100vh', background: '#f1f5f9', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' }}>
 
       {/* Header */}
       <div style={{ background: '#1e3a2f', padding: '20px 32px', color: '#fff', boxShadow: '0 4px 20px rgba(0,0,0,0.2)' }}>

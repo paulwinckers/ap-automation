@@ -22,7 +22,7 @@ export default function FieldShell({ children, lift = 0 }: { children: React.Rea
           display: 'flex', alignItems: 'center', gap: 6,
           padding: '11px 16px', borderRadius: 999,
           background: '#14532d', border: '1px solid #16a34a', color: '#fff',
-          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif',
           fontSize: 14, fontWeight: 700, textDecoration: 'none',
           boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
         }}

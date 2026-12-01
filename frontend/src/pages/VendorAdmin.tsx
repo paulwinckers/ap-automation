@@ -49,7 +49,7 @@ function PinGate({ onUnlock }: { onUnlock: () => void }) {
 }
 
 const P: Record<string, React.CSSProperties> = {
-  wrap:  { minHeight: '100vh', background: '#f4f6f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans',sans-serif" },
+  wrap:  { minHeight: '100vh', background: '#f4f6f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' },
   box:   { background: '#fff', border: '1px solid #e2e6ed', borderRadius: 16, padding: '40px 32px', width: '100%', maxWidth: 320, textAlign: 'center' },
   logo:  { fontSize: 40, marginBottom: 12 },
   title: { fontSize: 20, fontWeight: 600, color: '#1a1d23', marginBottom: 4 },
@@ -757,7 +757,7 @@ function VendorAdminInner() {
 } // end VendorAdminInner
 
 const S: Record<string, React.CSSProperties> = {
-  page:        { minHeight: '100vh', background: '#f4f6f9', fontFamily: "'DM Sans',sans-serif" },
+  page:        { minHeight: '100vh', background: '#f4f6f9', fontFamily: '"Carlito", Calibri, system-ui, -apple-system, "Segoe UI", sans-serif' },
   header:      { background: '#2563eb', color: '#fff', padding: '20px 24px 24px' },
   headerRow:   { display: 'flex', alignItems: 'center', justifyContent: 'space-between', maxWidth: 800, margin: '0 auto' },
   h1:          { fontSize: 20, fontWeight: 600 },
