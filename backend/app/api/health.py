@@ -6,7 +6,13 @@ router = APIRouter()
 
 @router.get("/health")
 async def health():
-    return {"status": "ok"}
+    import sys
+    import anthropic
+    return {
+        "status": "ok",
+        "anthropic_sdk": getattr(anthropic, "__version__", "unknown"),
+        "python": sys.version.split()[0],
+    }
 
 
 @router.get("/email/status", dependencies=[Depends(require_access)])
