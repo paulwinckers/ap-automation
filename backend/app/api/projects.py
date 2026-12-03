@@ -71,6 +71,32 @@ class ProjectTaskIn(BaseModel):
     due_offset_days:  Optional[int] = None
     stage:            Optional[str] = None     # defaults to 'todo'
     priority:         Optional[str] = None
+    group_id:         Optional[int] = None     # category (project_groups.id); null = Ungrouped
+
+
+class GroupIn(BaseModel):
+    name:  Optional[str] = None
+    color: Optional[str] = None
+
+
+class GroupPatch(BaseModel):
+    name:  Optional[str] = None
+    color: Optional[str] = None
+
+
+class GroupReorderIn(BaseModel):
+    group_ids: list[int]                       # new top-to-bottom order of groups
+
+
+class ArrangeGroup(BaseModel):
+    group_id: Optional[int] = None             # null = the Ungrouped bucket
+    task_ids: list[int] = []                   # tasks in this group, top to bottom
+
+
+class ArrangeIn(BaseModel):
+    """Full board layout after a drag: every group with its ordered task_ids. Sets each
+    task's group_id + sort_order in one shot (handles reorder and cross-group moves)."""
+    groups: list[ArrangeGroup]
 
 
 class ProjectTaskPatch(BaseModel):
@@ -124,6 +150,19 @@ async def _get_project(db: Database, project_id: int) -> dict:
     rows = await db._q("SELECT * FROM projects WHERE id = ?", [project_id])
     if not rows:
         raise HTTPException(status_code=404, detail="Project not found")
+    return dict(rows[0])
+
+
+async def _project_groups(db: Database, project_id: int) -> list[dict]:
+    """Ordered groups (categories) for a project."""
+    rows = await db._q("SELECT * FROM project_groups WHERE project_id = ?", [project_id])
+    return sorted(rows, key=lambda g: (g.get("sort_order") if g.get("sort_order") is not None else 1e9, g.get("id")))
+
+
+async def _get_group(db: Database, project_id: int, group_id: int) -> dict:
+    rows = await db._q("SELECT * FROM project_groups WHERE id = ? AND project_id = ?", [group_id, project_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Group not found on this project")
     return dict(rows[0])
 
 
@@ -189,6 +228,7 @@ async def get_project(project_id: int, db: Database = Depends(get_db)):
     tasks = await db._q("SELECT * FROM sales_tasks WHERE project_id = ?", [project_id])
     tasks = sorted(tasks, key=lambda t: (t.get("sort_order") if t.get("sort_order") is not None else 1e9, t.get("id")))
     project["tasks"] = tasks
+    project["groups"] = await _project_groups(db, project_id)
     done = sum(1 for t in tasks if (t.get("status") == "done" or t.get("stage") == "done") and t.get("status") != "cancelled")
     total = sum(1 for t in tasks if t.get("status") != "cancelled")
     project["task_total"], project["task_done"] = total, done
@@ -236,16 +276,25 @@ async def duplicate_project(project_id: int, user: dict = Depends(require_access
     new = rows[0] if rows else None
     if not new:
         raise HTTPException(status_code=500, detail="Duplicate failed")
+    # Copy groups first, keeping old→new id mapping so tasks land in the right category.
+    gmap: dict = {}
+    for g in await _project_groups(db, project_id):
+        grows = await db._q(
+            """INSERT INTO project_groups (project_id, name, color, sort_order, created_at)
+               VALUES (?, ?, ?, ?, datetime('now')) RETURNING *""",
+            [new["id"], g.get("name") or "New group", g.get("color"), g.get("sort_order")])
+        if grows:
+            gmap[g["id"]] = grows[0]["id"]
     tasks = await db._q("SELECT * FROM sales_tasks WHERE project_id = ?", [project_id])
     tasks = sorted(tasks, key=lambda t: (t.get("sort_order") if t.get("sort_order") is not None else 1e9, t.get("id")))
     for i, t in enumerate(tasks):
         await db._x(
             """INSERT INTO sales_tasks
-               (project_id, title, detail, assignee, assignee_user_id, due_offset_days, priority,
+               (project_id, group_id, title, detail, assignee, assignee_user_id, due_offset_days, priority,
                 stage, status, sort_order, customer_key, created_by, created_by_user_id, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'todo', 'open', ?, ?, ?, ?, datetime('now'))""",
-            [new["id"], t.get("title"), t.get("detail"), t.get("assignee"), t.get("assignee_user_id"),
-             t.get("due_offset_days"), t.get("priority"), i, new.get("customer_key"),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'todo', 'open', ?, ?, ?, ?, datetime('now'))""",
+            [new["id"], gmap.get(t.get("group_id")), t.get("title"), t.get("detail"), t.get("assignee"),
+             t.get("assignee_user_id"), t.get("due_offset_days"), t.get("priority"), i, new.get("customer_key"),
              _actor(user, None), _actor_id(user, None)])
     return {"ok": True, "project": new, "copied_tasks": len(tasks)}
 
@@ -259,6 +308,7 @@ async def delete_project(project_id: int, db: Database = Depends(get_db)):
         await db._x("DELETE FROM sales_task_updates WHERE task_id = ?", [tid])
         await db._x("DELETE FROM sales_attachments WHERE parent_type = 'task' AND parent_id = ?", [tid])
     await db._x("DELETE FROM sales_tasks WHERE project_id = ?", [project_id])
+    await db._x("DELETE FROM project_groups WHERE project_id = ?", [project_id])
     await db._x("DELETE FROM projects WHERE id = ?", [project_id])
     return {"ok": True, "deleted": project_id, "deleted_tasks": len(task_ids)}
 
@@ -279,16 +329,23 @@ async def add_project_task(project_id: int, body: ProjectTaskIn, user: dict = De
         aname = await _user_name(db, aid)
     elif not aid and (aname or "").strip():
         aid, aname = await _resolve_assignee(db, aname)
-    nxt = await db._q("SELECT MAX(sort_order) AS m FROM sales_tasks WHERE project_id = ?", [project_id])
-    m = nxt[0].get("m") if nxt else None     # NB: `m or -1` would be wrong when m == 0 (falsy)
-    order = (m + 1) if m is not None else 0
+    # Group to drop into (validate it belongs to this project); null = Ungrouped.
+    gid = body.group_id
+    if gid is not None:
+        await _get_group(db, project_id, gid)
+    # Order at the bottom of its group. Read-all-and-filter (D1-safe), handle sort_order=0.
+    group_tasks = [t for t in await db._q(
+        "SELECT sort_order, group_id FROM sales_tasks WHERE project_id = ?", [project_id])
+        if t.get("group_id") == gid]
+    orders = [t.get("sort_order") for t in group_tasks if t.get("sort_order") is not None]
+    order = (max(orders) + 1) if orders else 0
     rows = await db._q(
         """INSERT INTO sales_tasks
-           (project_id, customer_key, title, detail, assignee, assignee_user_id, due_date,
+           (project_id, group_id, customer_key, title, detail, assignee, assignee_user_id, due_date,
             due_offset_days, priority, stage, status, sort_order, created_by, created_by_user_id,
             created_at, done_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?) RETURNING *""",
-        [project_id, project.get("customer_key"), body.title.strip(), body.detail, aname, aid,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?) RETURNING *""",
+        [project_id, gid, project.get("customer_key"), body.title.strip(), body.detail, aname, aid,
          body.due_date, body.due_offset_days, body.priority, stage, status, order,
          _actor(user, None), _actor_id(user, None), _now() if status == "done" else None])
     task = rows[0] if rows else None
@@ -356,10 +413,80 @@ async def delete_project_task(project_id: int, task_id: int, db: Database = Depe
 
 @router.post("/{project_id}/reorder", dependencies=[Depends(require_access)])
 async def reorder_tasks(project_id: int, body: ReorderIn, db: Database = Depends(get_db)):
-    """Persist a new top-to-bottom order of the project's tasks."""
+    """Persist a new top-to-bottom order of the project's tasks (group-agnostic; kept for
+    back-compat). For grouped boards use /arrange, which also moves tasks between groups."""
     await _get_project(db, project_id)
     valid = {r["id"] for r in await db._q("SELECT id FROM sales_tasks WHERE project_id = ?", [project_id])}
     for i, tid in enumerate(body.task_ids):
         if tid in valid:
             await db._x("UPDATE sales_tasks SET sort_order = ?, updated_at = datetime('now') WHERE id = ?", [i, tid])
     return {"ok": True, "ordered": len([t for t in body.task_ids if t in valid])}
+
+
+# ── Groups (Monday-style categories) ──────────────────────────────────────────────
+
+@router.post("/{project_id}/groups", dependencies=[Depends(require_access)])
+async def add_group(project_id: int, body: GroupIn, db: Database = Depends(get_db)):
+    """Add a category to a project; it lands at the bottom of the group list."""
+    await _get_project(db, project_id)
+    existing = await _project_groups(db, project_id)
+    orders = [g.get("sort_order") for g in existing if g.get("sort_order") is not None]
+    order = (max(orders) + 1) if orders else 0
+    name = (body.name or "").strip() or "New group"
+    rows = await db._q(
+        """INSERT INTO project_groups (project_id, name, color, sort_order, created_at)
+           VALUES (?, ?, ?, ?, datetime('now')) RETURNING *""",
+        [project_id, name, body.color, order])
+    return {"ok": True, "group": rows[0] if rows else None}
+
+
+@router.patch("/{project_id}/groups/{group_id}", dependencies=[Depends(require_access)])
+async def patch_group(project_id: int, group_id: int, body: GroupPatch, db: Database = Depends(get_db)):
+    """Rename or recolor a group."""
+    await _get_group(db, project_id, group_id)
+    sets, params = ["updated_at = datetime('now')"], []
+    if body.name is not None:  sets.append("name = ?");  params.append((body.name or "").strip() or "New group")
+    if body.color is not None: sets.append("color = ?"); params.append(body.color or None)
+    params.append(group_id)
+    rows = await db._q(f"UPDATE project_groups SET {', '.join(sets)} WHERE id = ? RETURNING *", params)
+    return {"ok": True, "group": rows[0] if rows else None}
+
+
+@router.delete("/{project_id}/groups/{group_id}", dependencies=[Depends(require_access)])
+async def delete_group(project_id: int, group_id: int, db: Database = Depends(get_db)):
+    """Delete a group. Its tasks are NOT deleted — they move to Ungrouped (group_id = NULL)."""
+    await _get_group(db, project_id, group_id)
+    await db._x("UPDATE sales_tasks SET group_id = NULL, updated_at = datetime('now') WHERE project_id = ? AND group_id = ?",
+                [project_id, group_id])
+    await db._x("DELETE FROM project_groups WHERE id = ?", [group_id])
+    return {"ok": True, "deleted": group_id}
+
+
+@router.post("/{project_id}/groups/reorder", dependencies=[Depends(require_access)])
+async def reorder_groups(project_id: int, body: GroupReorderIn, db: Database = Depends(get_db)):
+    """Persist a new top-to-bottom order of the project's groups."""
+    await _get_project(db, project_id)
+    valid = {g["id"] for g in await db._q("SELECT id FROM project_groups WHERE project_id = ?", [project_id])}
+    for i, gid in enumerate(body.group_ids):
+        if gid in valid:
+            await db._x("UPDATE project_groups SET sort_order = ?, updated_at = datetime('now') WHERE id = ?", [i, gid])
+    return {"ok": True, "ordered": len([g for g in body.group_ids if g in valid])}
+
+
+@router.post("/{project_id}/arrange", dependencies=[Depends(require_access)])
+async def arrange_board(project_id: int, body: ArrangeIn, db: Database = Depends(get_db)):
+    """Apply a full board layout after a drag: set each task's group_id + sort_order from the
+    given per-group ordering. Unknown tasks/groups are ignored; tasks left out are untouched."""
+    await _get_project(db, project_id)
+    valid_tasks = {r["id"] for r in await db._q("SELECT id FROM sales_tasks WHERE project_id = ?", [project_id])}
+    valid_groups = {g["id"] for g in await db._q("SELECT id FROM project_groups WHERE project_id = ?", [project_id])}
+    moved = 0
+    for grp in body.groups:
+        gid = grp.group_id if grp.group_id in valid_groups else None
+        for i, tid in enumerate(grp.task_ids):
+            if tid in valid_tasks:
+                await db._x(
+                    "UPDATE sales_tasks SET group_id = ?, sort_order = ?, updated_at = datetime('now') WHERE id = ?",
+                    [gid, i, tid])
+                moved += 1
+    return {"ok": True, "arranged": moved}
