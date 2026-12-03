@@ -2182,3 +2182,190 @@ async def probe_receipts():
         return {"fields": [], "sample": {}}
     except Exception as e:
         return {"error": str(e)}
+
+
+# ── Purchase Order read tools (live Aspire read, no D1 cache) ─────────────────
+
+async def _resolve_vendor_ids(name: str, limit: int = 20) -> list[int]:
+    """Find Aspire VendorIDs whose name contains `name` (case-insensitive-ish contains)."""
+    name = (name or "").strip()
+    if not name:
+        return []
+    safe = name.replace("'", "''")
+    try:
+        res = await _aspire._get("Vendors", {
+            "$filter": f"contains(VendorName, '{safe}')",
+            "$select": "VendorID,VendorName",
+            "$top":    str(limit),
+        })
+        rows = _aspire._extract_list(res)
+    except Exception as e:
+        logger.warning(f"Vendor name resolve failed for {name!r}: {e}")
+        return []
+    return [r["VendorID"] for r in rows if r.get("VendorID")]
+
+
+async def _shape_receipts(records: list[dict]) -> list[dict]:
+    """Normalize raw Aspire Receipt records for the PO read tools, resolving vendor names."""
+    vendor_ids = list({r.get("VendorID") for r in records if r.get("VendorID")})
+    vendor_names: dict = {}
+    for i in range(0, len(vendor_ids), 15):
+        chunk = vendor_ids[i:i + 15]
+        or_f = " or ".join(f"VendorID eq {vid}" for vid in chunk)
+        try:
+            vres = await _aspire._get("Vendors", {
+                "$filter": f"({or_f})", "$select": "VendorID,VendorName", "$top": "50",
+            })
+            for v in _aspire._extract_list(vres):
+                if v.get("VendorID"):
+                    vendor_names[v["VendorID"]] = v.get("VendorName") or ""
+        except Exception as e:
+            logger.warning(f"Vendor name resolve failed for chunk {chunk}: {e}")
+
+    web_base = (settings.ASPIRE_WEB_URL or "https://cloud.youraspire.com/app").rstrip("/")
+    out = []
+    for r in records:
+        rid = r.get("ReceiptID")
+        vid = r.get("VendorID")
+        note = (r.get("ReceiptNote") or "").strip()
+        note_snippet = next((ln.strip() for ln in note.splitlines() if ln.strip()), "")
+        out.append({
+            "receipt_id":     rid,
+            "display_number": r.get("ReceiptNumber"),   # authoritative Aspire PO number
+            "vendor_id":      vid,
+            "vendor_name":    r.get("VendorName") or vendor_names.get(vid) or "Unknown Vendor",
+            "status":         r.get("ReceiptStatusName"),
+            "received_date":  (r.get("ReceivedDate") or "")[:10],
+            "note_snippet":   note_snippet[:120],
+            "total":          r.get("ReceiptTotalCost") or 0,
+            "aspire_url":     f"{web_base}/purchasing/purchase-receipts/details/{rid}" if rid else None,
+        })
+    return out
+
+
+_PO_STATUS_FILTERS = {
+    "new":      "ReceiptStatusName eq 'New'",
+    "received": "ReceiptStatusName eq 'Received'",
+    "open":     "(ReceiptStatusName eq 'New' or ReceiptStatusName eq 'Received')",
+}
+
+
+@router.get("/purchase-order/list")
+async def list_purchase_orders(
+    status:    str           = Query(default="open"),
+    vendor:    str           = Query(default=""),
+    vendor_id: Optional[int] = Query(default=None),
+    since:     Optional[str] = Query(default=None),
+    limit:     int           = Query(default=50),
+):
+    """
+    List Purchase Receipts (POs) live from Aspire. Read-only.
+
+    status    : new | received | open (default = New+Received) | all
+    vendor    : vendor-name contains filter (resolved to VendorIDs; ignored if vendor_id set)
+    vendor_id : filter by a specific Aspire VendorID (takes precedence over `vendor`)
+    since     : only receipts received on/after this date (YYYY-MM-DD)
+    limit     : max receipts (1–200, default 50)
+    """
+    _check_credentials()
+
+    filters: list[str] = []
+    sf = _PO_STATUS_FILTERS.get((status or "open").lower())
+    if sf:
+        filters.append(sf)
+    # status == "all" (or unknown) → no status filter
+
+    if vendor_id:
+        filters.append(f"VendorID eq {vendor_id}")
+    elif vendor.strip():
+        ids = await _resolve_vendor_ids(vendor)
+        if not ids:
+            return {"receipts": [], "count": 0, "note": f"No vendor matching '{vendor.strip()}'"}
+        or_f = " or ".join(f"VendorID eq {v}" for v in ids[:20])
+        filters.append(f"({or_f})")
+
+    if since:
+        s = since.strip()[:10]
+        filters.append(f"ReceivedDate ge {s}T00:00:00Z")
+
+    params = {
+        "$top":     str(min(max(limit, 1), 200)),
+        "$orderby": "ReceiptID desc",
+    }
+    if filters:
+        params["$filter"] = " and ".join(filters)
+
+    try:
+        res = await _aspire._get("Receipts", params)
+        records = _aspire._extract_list(res)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch receipts: {e}")
+
+    return {"receipts": await _shape_receipts(records), "count": len(records)}
+
+
+@router.get("/purchase-order/detail")
+async def get_purchase_order_detail(
+    receipt_id: Optional[int] = Query(default=None),
+    number:     Optional[int] = Query(default=None),
+):
+    """
+    Full detail for one Purchase Receipt (PO) live from Aspire, including line items
+    and their work-ticket allocations. Read-only.
+
+    Look up by receipt_id (Aspire ReceiptID) or number (ReceiptNumber = the PO # shown
+    in Aspire). Exactly one is required.
+    """
+    _check_credentials()
+    if receipt_id is None and number is None:
+        raise HTTPException(status_code=400, detail="Provide receipt_id or number")
+
+    flt = f"ReceiptID eq {receipt_id}" if receipt_id is not None else f"ReceiptNumber eq {number}"
+
+    try:
+        res = await _aspire._get("Receipts", {"$filter": flt, "$top": "1"})
+        records = _aspire._extract_list(res)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch receipt: {e}")
+
+    if not records:
+        ref = receipt_id if receipt_id is not None else f"#{number}"
+        raise HTTPException(status_code=404, detail=f"Receipt {ref} not found")
+
+    r = records[0]
+    header = (await _shape_receipts([r]))[0]
+
+    items = []
+    for it in (r.get("ReceiptItems") or []):
+        allocs = []
+        for a in (it.get("ItemAllocations") or []):
+            allocs.append({
+                "work_ticket_id":        a.get("WorkTicketID"),
+                "inventory_location_id": a.get("InventoryLocationID"),
+                "quantity":              a.get("ItemQuantity"),
+                "price":                 a.get("ReceiptItemPrice"),
+            })
+        qty  = it.get("ItemQuantity")
+        cost = it.get("ItemUnitCost")
+        items.append({
+            "receipt_item_id": it.get("ReceiptItemID"),
+            "catalog_item_id": it.get("CatalogItemID"),
+            "name":            it.get("ItemName"),
+            "type":            it.get("ItemType"),
+            "quantity":        qty,
+            "unit_cost":       cost,
+            "line_total":      round(float(qty or 0) * float(cost or 0), 2),
+            "allocations":     allocs,
+        })
+
+    extra_costs = [
+        {"type": ec.get("ExtraCostType"), "amount": ec.get("ExtraCost")}
+        for ec in (r.get("ReceiptExtraCosts") or [])
+    ]
+
+    return {"receipt": {
+        **header,
+        "note":        (r.get("ReceiptNote") or "").strip(),
+        "items":       items,
+        "extra_costs": extra_costs,
+    }}

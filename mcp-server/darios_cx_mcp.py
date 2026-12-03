@@ -153,6 +153,57 @@ async def get_customer_360(kind: str, id: int) -> dict:
 
 
 @mcp.tool()
+async def list_purchase_orders(
+    status: str = "open",
+    vendor: str = "",
+    vendor_id: int | None = None,
+    since: str | None = None,
+    limit: int = 50,
+) -> dict:
+    """List Purchase Orders (Aspire Purchase Receipts) live from Aspire. Read-only.
+
+    Each receipt returns: receipt_id, display_number (the PO # shown in Aspire),
+    vendor_id, vendor_name, status, received_date, note_snippet, total, and aspire_url
+    (deep link to the receipt in the Aspire web app).
+
+    Args:
+      status: 'open' (default, = New + Received), 'new', 'received', or 'all'.
+      vendor: filter by vendor name (contains match); ignored if vendor_id is given.
+      vendor_id: filter by a specific Aspire VendorID.
+      since: only receipts received on/after this date, 'YYYY-MM-DD'.
+      limit: max receipts to return (1–200, default 50).
+
+    Use display_number or receipt_id with get_purchase_order to see line items.
+    """
+    params: dict = {"status": status, "limit": limit}
+    if vendor:
+        params["vendor"] = vendor
+    if vendor_id is not None:
+        params["vendor_id"] = vendor_id
+    if since:
+        params["since"] = since
+    return await _get("/aspire/field/purchase-order/list", params)
+
+
+@mcp.tool()
+async def get_purchase_order(number: int | None = None, receipt_id: int | None = None) -> dict:
+    """Full detail for one Purchase Order (Aspire Purchase Receipt) live from Aspire,
+    including every line item (name, type, quantity, unit_cost, line_total, and its
+    work-ticket / inventory allocations) plus any extra costs (tax, freight) and the note.
+    Read-only.
+
+    Look it up by `number` (the PO number shown in Aspire = ReceiptNumber) or by
+    `receipt_id` (the internal Aspire ReceiptID from list_purchase_orders). Pass exactly one.
+    """
+    params: dict = {}
+    if receipt_id is not None:
+        params["receipt_id"] = receipt_id
+    elif number is not None:
+        params["number"] = number
+    return await _get("/aspire/field/purchase-order/detail", params)
+
+
+@mcp.tool()
 async def get_month_financials(month: Optional[str] = None) -> dict:
     """All-divisions revenue for a month: expected (budgeted) vs earned-to-date, total AND
     by division (maintenance / construction / snow / irrigation). `month` = 'YYYY-MM'
