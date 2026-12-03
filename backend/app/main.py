@@ -700,6 +700,19 @@ async def lifespan(app: FastAPI):
                 updated_at         TEXT
             )
         """,
+        # Categories (Monday-style "groups") within one project. A task's group_id points
+        # here; a task with no group_id renders under a default "Ungrouped" section.
+        "project_groups": """
+            CREATE TABLE IF NOT EXISTS project_groups (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id  INTEGER NOT NULL,                -- the project this group belongs to
+                name        TEXT NOT NULL DEFAULT 'New group',
+                color       TEXT,                            -- hex (e.g. #2563eb) for the group header
+                sort_order  INTEGER,                         -- group order within the project
+                created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at  TEXT
+            )
+        """,
     }
     for tbl, ddl in _ENSURE_TABLES.items():
         try:
@@ -751,6 +764,8 @@ async def lifespan(app: FastAPI):
         ("sales_tasks", "stage",           "ALTER TABLE sales_tasks ADD COLUMN stage TEXT"),
         ("sales_tasks", "due_offset_days", "ALTER TABLE sales_tasks ADD COLUMN due_offset_days INTEGER"),
         ("sales_tasks", "sort_order",      "ALTER TABLE sales_tasks ADD COLUMN sort_order INTEGER"),
+        # Projects board groups: which category (project_groups.id) a task sits under; null = Ungrouped.
+        ("sales_tasks", "group_id",        "ALTER TABLE sales_tasks ADD COLUMN group_id INTEGER"),
         ("sales_activities", "created_by_user_id", "ALTER TABLE sales_activities ADD COLUMN created_by_user_id INTEGER"),
         # sales_activities.external_id — Graph message id for email auto-capture dedupe (unique index below).
         ("sales_activities", "external_id", "ALTER TABLE sales_activities ADD COLUMN external_id TEXT"),

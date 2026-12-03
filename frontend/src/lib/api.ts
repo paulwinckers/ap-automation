@@ -776,11 +776,14 @@ export async function getCustomer360ByContact(contactId: number): Promise<Custom
 // ── Projects board (Monday-style operational projects / checklists) ──────────────
 export type ProjectStage = 'todo' | 'working' | 'waiting' | 'stuck' | 'done';
 export interface ProjectTask {
-  id: number; project_id: number; title: string; detail: string | null;
+  id: number; project_id: number; group_id: number | null; title: string; detail: string | null;
   assignee: string | null; assignee_user_id: number | null; due_date: string | null;
   due_offset_days: number | null; priority: string | null; stage: ProjectStage | null;
   status: string; sort_order: number | null; customer_key: string | null;
   created_by?: string | null; created_at?: string | null; done_at?: string | null;
+}
+export interface ProjectGroup {
+  id: number; project_id: number; name: string; color: string | null; sort_order: number | null;
 }
 export interface Project {
   id: number; name: string; description: string | null;
@@ -791,7 +794,7 @@ export interface Project {
   start_date: string | null; next_run_date: string | null; last_launched_at: string | null;
   created_at: string; updated_at: string | null;
   task_total?: number; task_done?: number; task_open?: number;
-  tasks?: ProjectTask[];
+  tasks?: ProjectTask[]; groups?: ProjectGroup[];
 }
 export async function listProjects(
   opts: { status?: string; is_template?: boolean; customer_key?: string; q?: string } = {},
@@ -824,7 +827,7 @@ export async function deleteProject(id: number): Promise<{ ok: boolean; deleted:
 }
 export async function addProjectTask(projectId: number, body: {
   title: string; detail?: string; assignee?: string | null; assignee_user_id?: number | null;
-  due_date?: string | null; stage?: ProjectStage;
+  due_date?: string | null; stage?: ProjectStage; group_id?: number | null;
 }): Promise<{ ok: boolean; task: ProjectTask }> {
   return request('POST', `/projects/${projectId}/tasks`, body);
 }
@@ -836,6 +839,25 @@ export async function deleteProjectTask(projectId: number, taskId: number): Prom
 }
 export async function reorderProjectTasks(projectId: number, taskIds: number[]): Promise<{ ok: boolean; ordered: number }> {
   return request('POST', `/projects/${projectId}/reorder`, { task_ids: taskIds });
+}
+// ── Ops Task groups (categories) ──
+export async function addProjectGroup(projectId: number, body: { name?: string; color?: string | null }): Promise<{ ok: boolean; group: ProjectGroup }> {
+  return request('POST', `/projects/${projectId}/groups`, body);
+}
+export async function patchProjectGroup(projectId: number, groupId: number, body: { name?: string; color?: string | null }): Promise<{ ok: boolean; group: ProjectGroup }> {
+  return request('PATCH', `/projects/${projectId}/groups/${groupId}`, body);
+}
+export async function deleteProjectGroup(projectId: number, groupId: number): Promise<{ ok: boolean; deleted: number }> {
+  return request('DELETE', `/projects/${projectId}/groups/${groupId}`);
+}
+export async function reorderProjectGroups(projectId: number, groupIds: number[]): Promise<{ ok: boolean; ordered: number }> {
+  return request('POST', `/projects/${projectId}/groups/reorder`, { group_ids: groupIds });
+}
+/** Persist the whole board layout after a drag: each group (null = Ungrouped) with its ordered task ids. */
+export async function arrangeProjectBoard(
+  projectId: number, groups: { group_id: number | null; task_ids: number[] }[],
+): Promise<{ ok: boolean; arranged: number }> {
+  return request('POST', `/projects/${projectId}/arrange`, { groups });
 }
 
 // ── Sales activity (notes / calls / site visits + tasks + attachments) ──────────
