@@ -11,16 +11,18 @@ list → drill-in, create, edit meta, archive, duplicate, delete, and task add/e
 See memory project-ops-task-board.
 """
 import logging
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 from app.core.database import Database
 from app.api.auth import require_access
 from app.api.construction_plan import get_db
 from app.api.sales import _actor, _actor_id, _resolve_assignee, _user_name
+from app.services import r2
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 logger = logging.getLogger(__name__)
@@ -99,6 +101,11 @@ class ArrangeIn(BaseModel):
     groups: list[ArrangeGroup]
 
 
+class CommentIn(BaseModel):
+    body:   Optional[str] = ""     # may be empty for a photo/video-only comment
+    author: Optional[str] = None
+
+
 class ProjectTaskPatch(BaseModel):
     title:            Optional[str] = None
     detail:           Optional[str] = None
@@ -166,6 +173,44 @@ async def _get_group(db: Database, project_id: int, group_id: int) -> dict:
     return dict(rows[0])
 
 
+async def _task_in_project(db: Database, project_id: int, task_id: int) -> None:
+    owned = await db._q("SELECT id FROM sales_tasks WHERE id = ? AND project_id = ?", [task_id, project_id])
+    if not owned:
+        raise HTTPException(status_code=404, detail="Task not found on this project")
+
+
+async def _comment_counts(db: Database, task_ids: list[int]) -> dict:
+    """Map task_id → number of comments. Chunked IN to respect D1's 100-param cap."""
+    counts: dict = {}
+    ids = [t for t in task_ids if t is not None]
+    for i in range(0, len(ids), 90):
+        chunk = ids[i:i + 90]
+        ph = ",".join("?" for _ in chunk)
+        for r in await db._q(
+            f"SELECT task_id, COUNT(*) AS c FROM sales_task_updates WHERE task_id IN ({ph}) GROUP BY task_id", chunk):
+            counts[r["task_id"]] = r["c"]
+    return counts
+
+
+async def _comment_media(db: Database, comment_ids: list[int]) -> dict:
+    """Map comment_id → its presigned R2 attachments (parent_type='task_update')."""
+    by: dict = defaultdict(list)
+    ids = set(comment_ids)
+    if not ids:
+        return by
+    try:
+        for a in await db._q("SELECT * FROM sales_attachments WHERE parent_type = 'task_update'", []):
+            if a.get("parent_id") in ids:
+                url = await r2.get_presigned_url(a["r2_key"], expires_in=6 * 3600)
+                by[a["parent_id"]].append({
+                    "id": a["id"], "kind": a.get("kind"), "caption": a.get("caption"),
+                    "file_name": a.get("file_name"), "url": url,
+                })
+    except Exception as e:
+        logger.warning(f"comment media load failed: {e}")
+    return by
+
+
 # ── Projects ──────────────────────────────────────────────────────────────────────
 
 @router.get("", dependencies=[Depends(require_access)])
@@ -227,6 +272,9 @@ async def get_project(project_id: int, db: Database = Depends(get_db)):
     project = await _get_project(db, project_id)
     tasks = await db._q("SELECT * FROM sales_tasks WHERE project_id = ?", [project_id])
     tasks = sorted(tasks, key=lambda t: (t.get("sort_order") if t.get("sort_order") is not None else 1e9, t.get("id")))
+    counts = await _comment_counts(db, [t.get("id") for t in tasks])
+    for t in tasks:
+        t["comment_count"] = counts.get(t.get("id"), 0)
     project["tasks"] = tasks
     project["groups"] = await _project_groups(db, project_id)
     done = sum(1 for t in tasks if (t.get("status") == "done" or t.get("stage") == "done") and t.get("status") != "cancelled")
@@ -305,6 +353,8 @@ async def delete_project(project_id: int, db: Database = Depends(get_db)):
     await _get_project(db, project_id)
     task_ids = [r["id"] for r in await db._q("SELECT id FROM sales_tasks WHERE project_id = ?", [project_id])]
     for tid in task_ids:
+        for cid in [r["id"] for r in await db._q("SELECT id FROM sales_task_updates WHERE task_id = ?", [tid])]:
+            await db._x("DELETE FROM sales_attachments WHERE parent_type = 'task_update' AND parent_id = ?", [cid])
         await db._x("DELETE FROM sales_task_updates WHERE task_id = ?", [tid])
         await db._x("DELETE FROM sales_attachments WHERE parent_type = 'task' AND parent_id = ?", [tid])
     await db._x("DELETE FROM sales_tasks WHERE project_id = ?", [project_id])
@@ -405,6 +455,8 @@ async def delete_project_task(project_id: int, task_id: int, db: Database = Depe
     owned = await db._q("SELECT id FROM sales_tasks WHERE id = ? AND project_id = ?", [task_id, project_id])
     if not owned:
         raise HTTPException(status_code=404, detail="Task not found on this project")
+    for cid in [r["id"] for r in await db._q("SELECT id FROM sales_task_updates WHERE task_id = ?", [task_id])]:
+        await db._x("DELETE FROM sales_attachments WHERE parent_type = 'task_update' AND parent_id = ?", [cid])
     await db._x("DELETE FROM sales_task_updates WHERE task_id = ?", [task_id])
     await db._x("DELETE FROM sales_attachments WHERE parent_type = 'task' AND parent_id = ?", [task_id])
     await db._x("DELETE FROM sales_tasks WHERE id = ?", [task_id])
@@ -490,3 +542,73 @@ async def arrange_board(project_id: int, body: ArrangeIn, db: Database = Depends
                     [gid, i, tid])
                 moved += 1
     return {"ok": True, "arranged": moved}
+
+
+# ── Comments on a Step (thread + photo/video attachments, stored in R2) ────────────
+
+@router.get("/{project_id}/tasks/{task_id}/comments", dependencies=[Depends(require_access)])
+async def list_task_comments(project_id: int, task_id: int, db: Database = Depends(get_db)):
+    """A Step's comment thread, oldest first, each with its presigned photo/video attachments."""
+    await _task_in_project(db, project_id, task_id)
+    comments = await db._q(
+        "SELECT * FROM sales_task_updates WHERE task_id = ? ORDER BY created_at ASC, id ASC", [task_id])
+    media = await _comment_media(db, [c["id"] for c in comments])
+    for c in comments:
+        c["attachments"] = media.get(c["id"], [])
+    return {"comments": comments}
+
+
+@router.post("/{project_id}/tasks/{task_id}/comments", dependencies=[Depends(require_access)])
+async def add_task_comment(project_id: int, task_id: int, body: CommentIn,
+                           user: dict = Depends(require_access), db: Database = Depends(get_db)):
+    """Post a comment on a Step. Body may be empty (a photo/video-only comment — attach after).
+    Notifies the Step's assignee, if someone else."""
+    await _task_in_project(db, project_id, task_id)
+    author = _actor(user, body.author)
+    rows = await db._q(
+        "INSERT INTO sales_task_updates (task_id, author, body, created_at) VALUES (?, ?, ?, datetime('now')) RETURNING *",
+        [task_id, author, (body.body or "").strip()])
+    await db._x("UPDATE sales_tasks SET updated_at = datetime('now') WHERE id = ?", [task_id])
+    comment = rows[0] if rows else None
+    if comment:
+        comment["attachments"] = []
+        # Notify the Step's assignee (never the author).
+        try:
+            trows = await db._q("SELECT * FROM sales_tasks WHERE id = ?", [task_id])
+            task = trows[0] if trows else {}
+            aid = task.get("assignee_user_id")
+            if aid and aid != _actor_id(user, None):
+                from app.api.push import push_to_user
+                await push_to_user(aid, "New comment", f"{author}: {(body.body or 'added a photo').strip()[:80]}", "/my-work")
+        except Exception as e:
+            logger.warning(f"comment push failed: {e}")
+    return {"ok": True, "comment": comment}
+
+
+@router.post("/{project_id}/tasks/{task_id}/comments/{comment_id}/attachment", dependencies=[Depends(require_access)])
+async def add_comment_attachment(project_id: int, task_id: int, comment_id: int,
+                                 file: UploadFile = File(...), caption: Optional[str] = Form(None),
+                                 user: dict = Depends(require_access), db: Database = Depends(get_db)):
+    """Attach a photo or video to a Step comment (stored in R2)."""
+    await _task_in_project(db, project_id, task_id)
+    owned = await db._q("SELECT id FROM sales_task_updates WHERE id = ? AND task_id = ?", [comment_id, task_id])
+    if not owned:
+        raise HTTPException(status_code=404, detail="Comment not found on this task")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    res = await r2.upload_field_photo(data, file.filename or "upload", _actor(user, None) or "ops",
+                                      "ops-comment", str(comment_id))
+    if not res:
+        raise HTTPException(status_code=502, detail="Storage not configured / upload failed")
+    key, url = res
+    ct = file.content_type or ""
+    kind = "photo" if ct.startswith("image") else "video" if ct.startswith("video") else "file"
+    rows = await db._q(
+        """INSERT INTO sales_attachments
+           (parent_type, parent_id, r2_key, file_name, content_type, kind, caption, uploaded_by, uploaded_at)
+           VALUES ('task_update', ?, ?, ?, ?, ?, ?, ?, datetime('now')) RETURNING *""",
+        [comment_id, key, file.filename, ct, kind, caption, _actor(user, None)])
+    att = rows[0] if rows else {}
+    att["url"] = url
+    return {"ok": True, "attachment": att}

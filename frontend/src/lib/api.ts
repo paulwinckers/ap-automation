@@ -780,7 +780,13 @@ export interface ProjectTask {
   assignee: string | null; assignee_user_id: number | null; due_date: string | null;
   due_offset_days: number | null; priority: string | null; stage: ProjectStage | null;
   status: string; sort_order: number | null; customer_key: string | null;
+  comment_count?: number;
   created_by?: string | null; created_at?: string | null; done_at?: string | null;
+}
+export interface ProjectCommentAttachment { id: number; kind: string | null; caption: string | null; file_name: string | null; url: string | null; }
+export interface ProjectComment {
+  id: number; task_id: number; author: string | null; body: string; created_at: string;
+  attachments: ProjectCommentAttachment[];
 }
 export interface ProjectGroup {
   id: number; project_id: number; name: string; color: string | null; sort_order: number | null;
@@ -858,6 +864,20 @@ export async function arrangeProjectBoard(
   projectId: number, groups: { group_id: number | null; task_ids: number[] }[],
 ): Promise<{ ok: boolean; arranged: number }> {
   return request('POST', `/projects/${projectId}/arrange`, { groups });
+}
+// ── Step comments (thread + photo/video attachments) ──
+export async function listProjectTaskComments(projectId: number, taskId: number): Promise<{ comments: ProjectComment[] }> {
+  return request('GET', `/projects/${projectId}/tasks/${taskId}/comments`);
+}
+export async function addProjectTaskComment(projectId: number, taskId: number, body: string): Promise<{ ok: boolean; comment: ProjectComment }> {
+  return request('POST', `/projects/${projectId}/tasks/${taskId}/comments`, { body });
+}
+export async function uploadProjectCommentAttachment(
+  projectId: number, taskId: number, commentId: number, file: File,
+): Promise<{ ok: boolean; attachment: ProjectCommentAttachment }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  return request('POST', `/projects/${projectId}/tasks/${taskId}/comments/${commentId}/attachment`, fd, true);
 }
 
 // ── Sales activity (notes / calls / site visits + tasks + attachments) ──────────

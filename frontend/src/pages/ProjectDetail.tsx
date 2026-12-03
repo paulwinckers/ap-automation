@@ -10,8 +10,10 @@ import {
   getProject, patchProject, duplicateProject, deleteProject,
   addProjectTask, patchProjectTask, deleteProjectTask, arrangeProjectBoard,
   addProjectGroup, patchProjectGroup, deleteProjectGroup, reorderProjectGroups,
+  listProjectTaskComments, addProjectTaskComment, uploadProjectCommentAttachment,
   searchCustomerEntities, listSalesAssignees,
-  type Project, type ProjectTask, type ProjectStage, type ProjectGroup, type CustomerEntity, type Assignee,
+  type Project, type ProjectTask, type ProjectStage, type ProjectGroup,
+  type ProjectComment, type CustomerEntity, type Assignee,
 } from '../lib/api';
 
 const STAGES: { key: ProjectStage; label: string; fg: string; bg: string }[] = [
@@ -127,6 +129,7 @@ export default function ProjectDetail() {
   const [assignees, setAssignees] = useState<Assignee[]>([]);
   const [editMeta, setEditMeta] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [openComments, setOpenComments] = useState<number | null>(null);
 
   // drag state: what's being dragged + where it would drop (for the insertion line)
   const drag = useRef<{ kind: 'task' | 'group'; id: number } | null>(null);
@@ -441,8 +444,16 @@ export default function ProjectDetail() {
                             </select>
                             <input type="date" value={t.due_date || ''} onChange={e => setTaskDue(t, e.target.value)}
                                    style={{ ...input, width: 'auto', fontSize: 13, padding: '5px 8px' }} />
+                            <button style={{ ...btn, padding: '5px 9px', fontSize: 13,
+                                             background: openComments === t.id ? '#eff6ff' : '#fff',
+                                             color: (t.comment_count ?? 0) > 0 ? '#1d4ed8' : '#6b7280' }}
+                                    onClick={() => setOpenComments(openComments === t.id ? null : t.id)}
+                                    title="Comments">💬 {t.comment_count ?? 0}</button>
                             <button style={{ ...btn, padding: '5px 9px', color: '#b91c1c', fontSize: 13 }} onClick={() => removeTask(t)}>✕</button>
                           </div>
+                          {openComments === t.id && (
+                            <CommentsPanel pid={pid} task={t} onChanged={load} />
+                          )}
                           {after && idx === sec.tasks.length - 1 && <div style={{ height: 2, background: '#2563eb', borderRadius: 2, margin: '2px 0' }} />}
                         </div>
                       );
@@ -457,6 +468,106 @@ export default function ProjectDetail() {
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+function prettyDateTime(s: string | null | undefined): string {
+  if (!s) return '';
+  const d = new Date(s.includes('T') ? (s.endsWith('Z') ? s : s + 'Z') : s.replace(' ', 'T') + 'Z');
+  if (isNaN(d.getTime())) return String(s);
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function CommentsPanel({ pid, task, onChanged }: { pid: number; task: ProjectTask; onChanged: () => void }) {
+  const [comments, setComments] = useState<ProjectComment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const load = async () => {
+    setLoading(true);
+    try { setComments((await listProjectTaskComments(pid, task.id)).comments); }
+    catch (e) { /* surfaced on post */ void e; }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [task.id]);
+
+  const post = async () => {
+    if (!text.trim() && files.length === 0) return;
+    setBusy(true);
+    try {
+      const r = await addProjectTaskComment(pid, task.id, text.trim());
+      for (const f of files) await uploadProjectCommentAttachment(pid, task.id, r.comment.id, f);
+      setText(''); setFiles([]);
+      await load(); onChanged();
+    } catch (e) { alert((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ margin: '2px 0 6px 28px', border: '1px solid #e5e7eb', borderRadius: 10, background: '#fafafa', padding: 12 }}>
+      {loading && <div style={{ color: '#9ca3af', fontSize: 13 }}>Loading comments…</div>}
+      {!loading && comments.length === 0 && <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 8 }}>No comments yet.</div>}
+      <div style={{ display: 'grid', gap: 10 }}>
+        {comments.map(c => (
+          <div key={c.id} style={{ display: 'flex', gap: 8 }}>
+            <div style={{ width: 28, height: 28, borderRadius: 999, background: '#e0e7ff', color: '#3730a3',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, flexShrink: 0 }}>
+              {(c.author || '?').slice(0, 1).toUpperCase()}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 12, color: '#6b7280' }}>
+                <span style={{ fontWeight: 700, color: '#374151' }}>{c.author || 'Unknown'}</span> · {prettyDateTime(c.created_at)}
+              </div>
+              {c.body && <div style={{ fontSize: 14, color: '#111', whiteSpace: 'pre-wrap', marginTop: 2 }}>{c.body}</div>}
+              {c.attachments.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                  {c.attachments.map(a => a.kind === 'video' ? (
+                    <video key={a.id} src={a.url || undefined} controls style={{ maxWidth: 220, maxHeight: 160, borderRadius: 8, border: '1px solid #e5e7eb' }} />
+                  ) : a.kind === 'photo' ? (
+                    <a key={a.id} href={a.url || '#'} target="_blank" rel="noreferrer">
+                      <img src={a.url || undefined} alt={a.file_name || 'photo'}
+                           style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 8, border: '1px solid #e5e7eb' }} />
+                    </a>
+                  ) : (
+                    <a key={a.id} href={a.url || '#'} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#2563eb' }}>
+                      📎 {a.file_name || 'file'}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* composer */}
+      <div style={{ marginTop: 10, borderTop: '1px solid #e5e7eb', paddingTop: 10 }}>
+        <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Write a comment…"
+                  style={{ ...input, minHeight: 44, resize: 'vertical' }} />
+        {files.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            {files.map((f, i) => (
+              <span key={i} style={{ fontSize: 12, background: '#eef2ff', color: '#3730a3', padding: '3px 8px', borderRadius: 999 }}>
+                {f.type.startsWith('video') ? '🎬' : '🖼️'} {f.name.length > 22 ? f.name.slice(0, 20) + '…' : f.name}
+                <button onClick={() => setFiles(fs => fs.filter((_, j) => j !== i))}
+                        style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#6b7280', marginLeft: 4 }}>✕</button>
+              </span>
+            ))}
+          </div>
+        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+          <input ref={fileRef} type="file" accept="image/*,video/*" multiple style={{ display: 'none' }}
+                 onChange={e => { setFiles(f => [...f, ...Array.from(e.target.files || [])]); if (fileRef.current) fileRef.current.value = ''; }} />
+          <button style={{ ...btn, padding: '6px 12px', fontSize: 13 }} onClick={() => fileRef.current?.click()} disabled={busy}>📷 Photo / video</button>
+          <div style={{ flex: 1 }} />
+          <button style={{ ...btnPrimary, padding: '6px 14px', fontSize: 13 }} onClick={post}
+                  disabled={busy || (!text.trim() && files.length === 0)}>{busy ? 'Posting…' : 'Post'}</button>
+        </div>
       </div>
     </div>
   );
