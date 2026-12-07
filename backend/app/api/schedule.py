@@ -1303,6 +1303,106 @@ async def margin_portfolio(
     }
 
 
+def _fade_money(x) -> str:
+    try:
+        return f"${float(x):,.0f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _fade_digest_html(r: dict) -> str:
+    """Render the margin-fade portfolio scan as an HTML email body (the weekly digest)."""
+    d = date.today()
+    today = f"{d:%B} {d.day}, {d.year}"
+    fading = [j for j in r.get("jobs", []) if j.get("fading")]
+    NAVY, TEAL, RED, GREY = "#1A5376", "#0f766e", "#dc2626", "#64748b"
+
+    if fading:
+        rows = ""
+        for j in fading:
+            bgm, agm = j.get("budget_gm_pct"), j.get("actual_gm_pct")
+            gm_trail = (
+                f"<span style='color:{TEAL};font-weight:700'>{round(bgm)}%</span>"
+                f"<span style='color:#cbd5e1'> &rarr; </span>"
+                f"<span style='color:{RED};font-weight:700'>{round(agm)}%</span>"
+                if (bgm is not None and agm is not None) else "&mdash;"
+            )
+            drivers = "<br>".join(j.get("drivers") or [])
+            rows += f"""
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #eef2f7">
+              <a href="{j.get('aspire_url')}" style="color:{NAVY};font-weight:700;text-decoration:none">{j.get('name') or '(unnamed)'}</a>
+              <div style="color:{GREY};font-size:12px">{j.get('property') or ''} &middot; {round(j.get('percent_complete') or 0)}% complete &middot; {_fade_money(j.get('contract'))} contract</div>
+              <div style="color:#334155;font-size:12px;margin-top:3px">{drivers}</div>
+            </td>
+            <td style="padding:10px 12px;border-bottom:1px solid #eef2f7;text-align:center;white-space:nowrap">{gm_trail}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #eef2f7;text-align:right;font-weight:800;color:{RED};white-space:nowrap">{_fade_money(j.get('margin_at_risk'))}</td>
+          </tr>"""
+        body = f"""
+      <p style="font-size:15px;margin:0 0 16px">
+        <b>{r['fading_count']}</b> of <b>{r['active_count']}</b> active construction jobs are fading &mdash;
+        about <b style="color:{RED}">{_fade_money(r['total_margin_at_risk'])}</b> of gross margin at risk.
+      </p>
+      <table style="width:100%;border-collapse:collapse;font-size:14px">
+        <tr style="color:{GREY};font-size:11px;text-transform:uppercase;letter-spacing:.04em;text-align:left">
+          <th style="padding:6px 12px">Job</th>
+          <th style="padding:6px 12px;text-align:center">Budget &rarr; Actual GM</th>
+          <th style="padding:6px 12px;text-align:right">At risk</th>
+        </tr>{rows}
+      </table>
+      <p style="font-size:13px;color:{GREY};margin:18px 0 0">
+        Open any job in Aspire from the links above, or ask Claude &ldquo;show me the margin on &lt;job&gt;&rdquo; to drill in and plan a recovery.
+      </p>"""
+    else:
+        body = f"""<p style="font-size:15px;margin:0">All <b>{r['active_count']}</b> active construction jobs are tracking at or above budget margin. Nothing fading this week.</p>"""
+
+    return f"""
+<html><body style="font-family:Arial,Helvetica,sans-serif;color:#1a1d23;max-width:680px;margin:0 auto">
+  <div style="background:{NAVY};padding:20px 24px;border-radius:10px 10px 0 0">
+    <h2 style="color:#fff;margin:0;font-size:18px">Construction Margin Watch</h2>
+    <div style="color:#cfe0ec;font-size:13px;margin-top:3px">Weekly fade digest &middot; {today}</div>
+  </div>
+  <div style="border:1px solid #e5e7eb;border-top:none;border-radius:0 0 10px 10px;padding:20px 24px">
+{body}
+  </div>
+</body></html>"""
+
+
+@router.post("/margin-digest")
+async def send_margin_digest(
+    to:             str   = Query(..., description="recipient email(s), comma-separated"),
+    fade_threshold: float = Query(5),
+    min_risk_dollars: float = Query(500),
+    labour_overrun: float = Query(10),
+    min_complete:   float = Query(10),
+    min_contract:   float = Query(0),
+):
+    """Build the margin-fade digest and EMAIL it (from the company mailbox) to `to`.
+
+    This sends a real internal email — call it only when the user asked to send the digest.
+    Runs the same scan as /margin-portfolio, renders it as the weekly digest, and sends via
+    the shared mailer (same sender the training digests use, with the app-wide fallback).
+    """
+    recips = [a.strip() for a in (to or "").split(",") if a.strip()]
+    if not recips:
+        raise HTTPException(status_code=400, detail="Provide at least one recipient in `to`")
+
+    r = await margin_portfolio(min_complete=min_complete, fade_threshold=fade_threshold,
+                               min_risk_dollars=min_risk_dollars, labour_overrun=labour_overrun,
+                               min_est_hours=40, min_contract=min_contract, limit=200)
+    html = _fade_digest_html(r)
+    subject = f"Construction margin watch — {r['fading_count']} job(s) fading (~${r['total_margin_at_risk']:,.0f} at risk)"
+
+    from app.api.training import _Mailer
+    sent_from = await _Mailer().email(recips, subject, html, who="margin-digest")
+    if not sent_from:
+        raise HTTPException(status_code=502, detail="Email could not be sent (mail not configured or Graph refused the sender).")
+
+    return {"sent": True, "to": recips, "from": sent_from, "subject": subject,
+            "active_count": r["active_count"], "fading_count": r["fading_count"],
+            "total_margin_at_risk": r["total_margin_at_risk"]}
+
+
 # ── Pipeline (whole queue: schedule + crew + $ + billing) ─────────────────────
 
 _pipeline_inv_cache: dict[int, tuple[dict, float]] = {}

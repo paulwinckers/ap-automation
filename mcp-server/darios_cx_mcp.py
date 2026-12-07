@@ -365,6 +365,29 @@ async def list_fading_jobs(
 
 
 @mcp.tool()
+async def send_margin_digest(
+    to: str,
+    fade_threshold: float = 5,
+    min_risk_dollars: float = 500,
+    labour_overrun: float = 10,
+    min_complete: float = 10,
+    min_contract: float = 0,
+) -> dict:
+    """EMAIL the construction margin-fade digest to `to` (a real internal email from the company mailbox).
+
+    Only call this when the user has asked to send the digest. It runs the same scan as list_fading_jobs,
+    renders it as the weekly digest (summary + a ranked table of fading jobs with drivers and Aspire
+    links) and sends it. `to` is one or more comma-separated email addresses. Confirm the recipient
+    with the user before calling. Returns {sent, to, from, subject, fading_count, total_margin_at_risk}.
+    The same tunables as list_fading_jobs are accepted."""
+    from urllib.parse import urlencode
+    qs = urlencode({"to": to, "fade_threshold": fade_threshold, "min_risk_dollars": min_risk_dollars,
+                    "labour_overrun": labour_overrun, "min_complete": min_complete,
+                    "min_contract": min_contract})
+    return await _post(f"/construction/schedule/margin-digest?{qs}", {})
+
+
+@mcp.tool()
 async def get_month_financials(month: Optional[str] = None) -> dict:
     """All-divisions revenue for a month: expected (budgeted) vs earned-to-date, total AND
     by division (maintenance / construction / snow / irrigation). `month` = 'YYYY-MM'
