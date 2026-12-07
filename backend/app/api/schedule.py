@@ -600,6 +600,141 @@ async def scheduled_revenue(month: Optional[str] = Query(None)):
     }
 
 
+# ── Job margin cockpit (one job: budget vs actual vs schedule-adjusted) ───────
+
+async def _scheduled_hours_for_opp(db, oid: int) -> float:
+    """Total effective labour hours currently booked on the board for one opportunity
+    (all its blocks, whole-span). Same cell math as the revenue widget."""
+    rows = await db._q("SELECT * FROM schedule_blocks ORDER BY start_date, id", [])
+    total = 0.0
+    for r in rows:
+        b = _shape_block(_row(r))
+        if not _is_effective(b):
+            continue
+        if b.get("opportunity_id") == oid:
+            total += _block_hours(b, None)
+    return total
+
+
+@router.get("/job-margin/{opportunity_id}")
+async def job_margin(opportunity_id: int):
+    """Read-only margin cockpit for ONE construction job.
+
+    Shows where the margin goes: the estimate's budgeted cost by category (labour,
+    materials, equipment, subs, other, overhead) → gross margin, the Aspire actuals
+    to-date, and a schedule-adjusted projection that reflects the labour hours
+    currently booked on the construction board. Flags labour over/under-scheduling,
+    which is the biggest controllable margin lever mid-job.
+
+    All figures are read-only (Aspire estimate/actuals + the local schedule). PO /
+    material purchasing decisions ("plan out POs") are a planned Phase-2 what-if.
+    """
+    from app.api.estimates import _fetch_header, _shape_header, _fetch_lines
+
+    o = await _fetch_header(opportunity_id)
+    if not o:
+        raise HTTPException(status_code=404, detail=f"No opportunity {opportunity_id}")
+    h = _shape_header(o)
+    est = h["estimate"]
+    act = h["actual"]
+
+    contract = h.get("won_dollars") or est.get("price")
+    basis = "won_contract" if h.get("won_dollars") else "estimate"
+
+    est_hours = est.get("labor_hours")
+    est_labor = est.get("labor_cost")
+    implied_rate = round(est_labor / est_hours, 2) if (est_labor and est_hours) else None
+
+    db = await _db()
+    sched_hours = await _scheduled_hours_for_opp(db, opportunity_id)
+
+    committed_labor = round(sched_hours * implied_rate, 2) if (implied_rate and sched_hours) else None
+    hours_var = round(sched_hours - est_hours, 1) if est_hours is not None else None
+    labor_cost_var = (
+        round(committed_labor - est_labor, 2)
+        if (committed_labor is not None and est_labor is not None) else None
+    )
+
+    budget_margin = est.get("gross_margin")
+    budget_margin_pct = est.get("gross_margin_pct")
+    # Schedule-adjusted margin: booking more/less labour than budgeted moves the
+    # margin by that labour cost; all other categories held at budget for now.
+    sched_adj_margin = (
+        round(budget_margin - labor_cost_var, 2)
+        if (budget_margin is not None and labor_cost_var is not None) else budget_margin
+    )
+    sched_adj_pct = (
+        round(100 * sched_adj_margin / contract, 1)
+        if (sched_adj_margin is not None and contract) else None
+    )
+
+    # DIRECT cost categories only — these sum to EstimatedTotalCost and drive GROSS
+    # margin. Overhead is a SEPARATE layer below gross margin (gross margin − overhead
+    # = net profit), so it is kept out of this list to avoid double-counting.
+    direct_categories = [
+        {"category": "Labor",         "budget_cost": est.get("labor_cost"), "budget_hours": est_hours},
+        {"category": "Materials",     "budget_cost": est.get("material_cost")},
+        {"category": "Equipment",     "budget_cost": est.get("equipment_cost")},
+        {"category": "Subcontractor", "budget_cost": est.get("sub_cost")},
+        {"category": "Other",         "budget_cost": est.get("other_cost")},
+    ]
+
+    try:
+        lines = await _fetch_lines(opportunity_id)
+    except Exception:
+        lines = []
+
+    return {
+        "opportunity_id": opportunity_id,
+        "name": h.get("name"),
+        "number": h.get("number"),
+        "property": h.get("property"),
+        "status": h.get("status"),
+        "percent_complete": o.get("PercentComplete"),
+        "revenue": {"contract": contract, "basis": basis},
+        "budget": {
+            "direct_cost": est.get("cost"),          # EstimatedTotalCost = sum of direct categories (excl overhead)
+            "direct_categories": direct_categories,
+            "gross_margin": budget_margin,           # revenue − direct cost
+            "gross_margin_pct": budget_margin_pct,
+            "overhead": est.get("overhead"),         # separate layer below gross margin
+            "net_profit": est.get("net_profit"),     # gross margin − overhead
+            "net_profit_pct": est.get("net_profit_pct"),
+            "labor_hours": est_hours,
+            "labor_cost": est_labor,
+        },
+        "labor": {
+            "implied_rate": implied_rate,
+            "estimated_hours": est_hours,
+            "scheduled_hours": round(sched_hours, 1),
+            "hours_variance": hours_var,
+            "committed_cost": committed_labor,
+            "cost_variance": labor_cost_var,
+            "actual_hours": act.get("labor_hours"),
+        },
+        "actual": {
+            "cost": act.get("cost"),
+            "earned_revenue": act.get("revenue"),
+            "gross_margin_pct": act.get("gross_margin_pct"),
+        },
+        "projection": {
+            "schedule_adjusted_margin": sched_adj_margin,
+            "schedule_adjusted_pct": sched_adj_pct,
+        },
+        "service_lines": lines,
+        "assumptions": [
+            "GROSS margin = revenue − direct cost (labour/materials/equipment/sub/other). "
+            "Overhead is a separate layer below it: gross margin − overhead = net profit.",
+            "Labour rate is derived from the estimate (EstimatedLaborCost / EstimatedLaborHours).",
+            "Schedule-adjusted margin moves the budgeted GROSS margin by the cost of labour "
+            "hours booked on the board above/below the estimate; other direct costs stay at budget.",
+            "Actuals are Aspire job-to-date totals and grow as costs post. Committed PO / "
+            "material-purchasing planning is a planned Phase-2 what-if, not in this read.",
+        ],
+        "aspire_url": h.get("aspire_url"),
+    }
+
+
 # ── Pipeline (whole queue: schedule + crew + $ + billing) ─────────────────────
 
 _pipeline_inv_cache: dict[int, tuple[dict, float]] = {}

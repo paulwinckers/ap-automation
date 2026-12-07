@@ -204,6 +204,31 @@ async def get_purchase_order(number: int | None = None, receipt_id: int | None =
 
 
 @mcp.tool()
+async def get_job_margin(opportunity_id: int) -> dict:
+    """Margin cockpit for ONE construction job — shows where the margin goes. Read-only.
+
+    Returns, for the given opportunity:
+      - revenue.contract (won contract, else estimate price) + basis
+      - budget: estimated cost by category (labor, materials, equipment, subcontractor,
+        other, overhead), total cost, gross margin $ and %, budgeted labor hours
+      - labor: implied labor rate (est labor cost / est hours), estimated vs SCHEDULED
+        hours (from the construction board), the hours variance, committed labor cost,
+        and the labor cost variance (positive = over-budget = margin erosion)
+      - actual: Aspire job-to-date cost, earned revenue, gross margin %
+      - projection.schedule_adjusted_margin: budgeted margin moved by the cost of labor
+        booked above/below the estimate — the mid-job margin if labor tracks the schedule
+      - service_lines: per-service cost / price / margin %
+      - assumptions: how the numbers are derived
+
+    Use this to answer "where is the margin on job X going?", to spot labor over/under-
+    scheduling, or to brief a PM. Render it as a margin waterfall (revenue -> minus each
+    cost category -> margin) when the user wants a visual. Get opportunity_id from
+    list_estimates / search, or the construction tools.
+    """
+    return await _get(f"/construction/schedule/job-margin/{opportunity_id}")
+
+
+@mcp.tool()
 async def get_month_financials(month: Optional[str] = None) -> dict:
     """All-divisions revenue for a month: expected (budgeted) vs earned-to-date, total AND
     by division (maintenance / construction / snow / irrigation). `month` = 'YYYY-MM'
