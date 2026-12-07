@@ -255,7 +255,9 @@ async def plan_job_margin(
         (or {description, vendor, amount} for a lump sum). These are ADDITIONAL buys layered on top
         of POs already raised — the response's committed block + plan.materials.committed/
         planned_additional/remaining_budget show committed-so-far vs what's left of the material
-        budget, and a per-vendor breakdown shows where the spend goes.
+        budget, and a per-vendor breakdown shows where the spend goes. Once you turn a line into a
+        real PO with raise_purchase_order, re-send that line with "raised": true and its "receipt_id"
+        so it stays visible but is counted via committed (not double-counted as planned).
       - labour (any one): labor_hours (direct), OR labor_days + labor_crew (+ hours_per_day, default
         the board's day length) to model "run N crew for D days". If you give neither, it uses the
         job's current board schedule, else the estimate.
@@ -280,6 +282,53 @@ async def plan_job_margin(
         if v is not None:
             body[k] = v
     return await _post(f"/construction/schedule/job-margin/{opportunity_id}/plan", body)
+
+
+@mcp.tool()
+async def raise_purchase_order(
+    opportunity_id: int,
+    lines: list[dict],
+    vendor: Optional[str] = None,
+    vendor_id: Optional[int] = None,
+    work_ticket_id: Optional[int] = None,
+    notes: Optional[str] = None,
+    requester_name: Optional[str] = None,
+    confirm: bool = False,
+) -> dict:
+    """Lock in a planned material line as a REAL Purchase Order in Aspire — the write that turns a
+    what-if (plan_job_margin) into committed spend. This WRITES to Aspire, so it is two-step and you
+    MUST confirm with the user first.
+
+    Args:
+      - lines: the PO line items, each {description, qty, unit_cost, catalog_item_id?}. Use the same
+        descriptions/costs from the plan the user approved. catalog_item_id (optional) links the line
+        back to the estimate's work-ticket item in Aspire — include it when you have it.
+      - vendor: vendor NAME (resolved against Aspire), or vendor_id for an exact Aspire VendorID.
+      - work_ticket_id: which of the job's work tickets to allocate the PO to.
+      - notes / requester_name: optional; requester defaults to the margin cockpit.
+      - confirm: leave FALSE first.
+
+    How to use it (do NOT skip the preview):
+      1. Call with confirm=false. The response status tells you what to do next:
+         • "needs_vendor"  → show the candidates and ask which vendor (resend with vendor_id), or get
+           an exact name. Never guess the vendor.
+         • "needs_work_ticket" → show the job's tickets and ask which one (resend with work_ticket_id).
+         • "preview" → show the user would_create (vendor, work ticket, line items, total) and ask
+           for an explicit yes.
+      2. Only after the user says yes, call again with the SAME args plus confirm=true. The response
+         status "created" returns the ReceiptID / PO number.
+      3. After it's created, re-run plan_job_margin with that line marked "raised": true and its
+         "receipt_id" so the margin counts it via committed (not twice).
+
+    A raised PO is a 'New' receipt in Aspire — reversible (void/delete) until the vendor invoice is
+    received. Never pass confirm=true without the user's explicit go-ahead on the preview."""
+    body: dict = {"lines": lines, "confirm": bool(confirm)}
+    for k, v in (("vendor", vendor), ("vendor_id", vendor_id),
+                 ("work_ticket_id", work_ticket_id), ("notes", notes),
+                 ("requester_name", requester_name)):
+        if v is not None:
+            body[k] = v
+    return await _post(f"/construction/schedule/job-margin/{opportunity_id}/raise-po", body)
 
 
 @mcp.tool()

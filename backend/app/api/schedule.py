@@ -818,6 +818,8 @@ class PlannedMaterial(BaseModel):
     qty:         Optional[float] = None
     unit_cost:   Optional[float] = None
     amount:      Optional[float] = None   # explicit line total; overrides qty × unit_cost
+    raised:      bool = False             # this line is now a real PO → counted via committed, not planned
+    receipt_id:  Optional[int] = None     # the Aspire ReceiptID once raised
 
 
 class JobMarginPlan(BaseModel):
@@ -889,18 +891,24 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
     committed_other     = round(_z(committed["other"]) + _z(committed["labor"]), 2) if committed else 0.0
 
     # ── Materials: planned lines are ADDITIONAL purchases on top of what's committed ──
-    mat_lines, by_vendor, mat_total = [], {}, 0.0
+    # A line marked `raised` is already a real PO, so it has flowed into `committed`; we
+    # keep showing it (badged) but exclude it from planned_additional to avoid double-count.
+    mat_lines, by_vendor, mat_total, raised_total = [], {}, 0.0, 0.0
     for m in plan.materials:
         amt = m.amount if m.amount is not None else ((m.qty or 0) * (m.unit_cost or 0))
         amt = round(float(amt or 0), 2)
-        mat_total += amt
         ven = (m.vendor or "").strip() or "Unassigned"
         mat_lines.append({"description": m.description, "vendor": ven,
-                          "qty": m.qty, "unit_cost": m.unit_cost, "amount": amt})
+                          "qty": m.qty, "unit_cost": m.unit_cost, "amount": amt,
+                          "raised": bool(m.raised), "receipt_id": m.receipt_id})
+        if m.raised:
+            raised_total += amt
+            continue   # counted via committed, not planned_additional
+        mat_total += amt
         bv = by_vendor.setdefault(ven, {"vendor": ven, "cost": 0.0, "items": 0})
         bv["cost"] = round(bv["cost"] + amt, 2)
         bv["items"] += 1
-    has_materials = len(plan.materials) > 0
+    has_materials = any(not m.raised for m in plan.materials)
     planned_additional_material = round(mat_total, 2)
     budget_material = _z(est.get("material_cost"))
     if committed_material > 0 or has_materials:
@@ -963,7 +971,8 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
                 "total": projected_material,              # committed + planned additions
                 "basis": material_basis,
                 "committed": round(committed_material, 2),
-                "planned_additional": planned_additional_material,
+                "planned_additional": planned_additional_material,   # excludes raised lines
+                "raised_from_plan": round(raised_total, 2),          # plan lines already turned into POs
                 "budget": est.get("material_cost"),
                 "remaining_budget": remaining_material_budget,   # budget − committed (neg = already over)
                 "from_plan": has_materials,
@@ -1010,6 +1019,160 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
             "budget. Any category with no commitment and no override stays at the estimate budget.",
         ],
         "aspire_url": h.get("aspire_url"),
+    }
+
+
+# ── Lock in a plan line as a real PO (Aspire write) — confirm-first ───────────
+
+class RaisePOLine(BaseModel):
+    description:     str
+    qty:             float = 1
+    unit_cost:       float = 0
+    catalog_item_id: Optional[int] = None   # links the line back to the estimate's WorkTicketItem
+
+
+class RaisePORequest(BaseModel):
+    lines:          list[RaisePOLine] = []
+    vendor:         Optional[str] = None    # vendor name (resolved to a VendorID)
+    vendor_id:      Optional[int] = None    # explicit VendorID (skips name resolution)
+    work_ticket_id: Optional[int] = None    # which of the job's tickets to allocate to
+    requester_name: Optional[str] = None
+    notes:          Optional[str] = None
+    confirm:        bool = False            # must be true to actually write to Aspire
+
+
+@router.post("/job-margin/{opportunity_id}/raise-po")
+async def job_margin_raise_po(opportunity_id: int, req: RaisePORequest):
+    """Turn a planned material line into a REAL Purchase Order in Aspire (write).
+
+    Two-step by design, so nothing is written by accident:
+      • confirm=false (default) → resolves the vendor + work ticket and returns a PREVIEW
+        (status "preview") of exactly what would be created, OR asks for a missing piece
+        (status "needs_vendor" with candidates, or "needs_work_ticket" with the job's tickets).
+      • confirm=true → creates the Aspire Receipt (PO) and returns status "created" with the
+        ReceiptID / PO number. The new PO then shows up in the job's committed spend.
+
+    The caller (the agent) must show the preview to the user and get an explicit yes before
+    sending confirm=true. A raised PO is a 'New' receipt in Aspire — reversible (void/delete)
+    until the vendor invoice is received.
+    """
+    from app.api.estimates import _fetch_header, _shape_header
+    from app.api.aspire_field import (
+        _resolve_vendors, create_field_purchase_order, _aspire,
+    )
+    import json as _json
+
+    lines = [l for l in req.lines if (l.description or "").strip()]
+    if not lines:
+        raise HTTPException(status_code=400, detail="At least one line with a description is required")
+
+    o = await _fetch_header(opportunity_id)
+    if not o:
+        raise HTTPException(status_code=404, detail=f"No opportunity {opportunity_id}")
+    h = _shape_header(o)
+    job_name = h.get("name")
+
+    # ── Resolve vendor ───────────────────────────────────────────────────────
+    vendor_id = req.vendor_id
+    vendor_name = None
+    if vendor_id is not None:
+        cands = []
+        try:
+            vres = _aspire._extract_list(await _aspire._get("Vendors", {
+                "$filter": f"VendorID eq {vendor_id}", "$select": "VendorID,VendorName", "$top": "1"}))
+            if vres:
+                vendor_name = vres[0].get("VendorName")
+        except Exception as e:
+            logger.warning(f"raise-po: vendor id lookup failed: {e}")
+    else:
+        cands = await _resolve_vendors(req.vendor or "")
+        if not cands:
+            return {"status": "needs_vendor", "opportunity_id": opportunity_id,
+                    "message": f"No Aspire vendor matches '{(req.vendor or '').strip()}'. "
+                               "Give an exact vendor name or a vendor_id.",
+                    "candidates": []}
+        if len(cands) > 1:
+            return {"status": "needs_vendor", "opportunity_id": opportunity_id,
+                    "message": f"{len(cands)} vendors match '{(req.vendor or '').strip()}'. "
+                               "Pick one and resend with vendor_id.",
+                    "candidates": cands[:20]}
+        vendor_id = cands[0]["vendor_id"]
+        vendor_name = cands[0]["vendor_name"]
+
+    # ── Resolve work ticket (required for a job PO — never auto-pick) ─────────
+    if req.work_ticket_id is None:
+        try:
+            tix = _aspire._extract_list(await _aspire._get("WorkTickets", {
+                "$filter": f"OpportunityID eq {opportunity_id}",
+                "$select": "WorkTicketID,WorkTicketNumber,WorkTicketStatusName,ScheduledStartDate",
+                "$orderby": "ScheduledStartDate", "$top": "100"}))
+        except Exception as e:
+            logger.warning(f"raise-po: ticket list failed: {e}")
+            tix = []
+        return {"status": "needs_work_ticket", "opportunity_id": opportunity_id,
+                "job_name": job_name,
+                "message": "Which work ticket should this PO allocate to? Resend with work_ticket_id.",
+                "tickets": [{"work_ticket_id": t.get("WorkTicketID"),
+                             "number": t.get("WorkTicketNumber"),
+                             "status": t.get("WorkTicketStatusName"),
+                             "scheduled_start": (t.get("ScheduledStartDate") or "")[:10]}
+                            for t in tix]}
+
+    # ── Build the line preview ────────────────────────────────────────────────
+    preview_lines, total = [], 0.0
+    for l in lines:
+        amt = round(float(l.qty or 0) * float(l.unit_cost or 0), 2)
+        total += amt
+        preview_lines.append({"description": l.description.strip(), "qty": l.qty,
+                              "unit_cost": l.unit_cost, "amount": amt,
+                              "catalog_item_id": l.catalog_item_id})
+    total = round(total, 2)
+
+    if not req.confirm:
+        return {
+            "status": "preview",
+            "opportunity_id": opportunity_id,
+            "job_name": job_name,
+            "would_create": {
+                "vendor_id": vendor_id,
+                "vendor_name": vendor_name,
+                "work_ticket_id": req.work_ticket_id,
+                "lines": preview_lines,
+                "total": total,
+            },
+            "message": f"Ready to raise a PO to {vendor_name or vendor_id} for ${total:,.2f} "
+                       f"({len(preview_lines)} line(s)) on work ticket {req.work_ticket_id}. "
+                       "Confirm with the user, then resend with confirm=true.",
+        }
+
+    # ── Confirmed → write to Aspire via the proven field-PO path ───────────────
+    items_json = _json.dumps([
+        {"description": l.description.strip(), "qty": l.qty, "unit_cost": l.unit_cost,
+         **({"catalog_item_id": l.catalog_item_id} if l.catalog_item_id else {})}
+        for l in lines
+    ])
+    result = await create_field_purchase_order(
+        requester_name=req.requester_name or "Claude (margin cockpit)",
+        vendor_id=vendor_id,
+        vendor_name=vendor_name or str(vendor_id),
+        work_ticket_id=req.work_ticket_id,
+        opportunity_id=opportunity_id,
+        job_name=job_name,
+        notes=req.notes or "",
+        items_json=items_json,
+    )
+    return {
+        "status": "created",
+        "opportunity_id": opportunity_id,
+        "job_name": job_name,
+        "receipt_id": result.get("receipt_id"),
+        "po_number": result.get("display_number") or result.get("receipt_number"),
+        "vendor_name": vendor_name,
+        "work_ticket_id": req.work_ticket_id,
+        "total": result.get("total", total),
+        "lines": len(lines),
+        "note": "PO raised in Aspire (status New). It now counts in this job's committed spend; "
+                "re-run the margin plan with this line marked raised to avoid double-counting.",
     }
 
 

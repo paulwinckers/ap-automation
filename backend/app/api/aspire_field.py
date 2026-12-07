@@ -2186,8 +2186,8 @@ async def probe_receipts():
 
 # ── Purchase Order read tools (live Aspire read, no D1 cache) ─────────────────
 
-async def _resolve_vendor_ids(name: str, limit: int = 20) -> list[int]:
-    """Find Aspire VendorIDs whose name contains `name` (case-insensitive-ish contains)."""
+async def _resolve_vendors(name: str, limit: int = 20) -> list[dict]:
+    """Find Aspire vendors whose name contains `name`; returns [{vendor_id, vendor_name}]."""
     name = (name or "").strip()
     if not name:
         return []
@@ -2202,7 +2202,13 @@ async def _resolve_vendor_ids(name: str, limit: int = 20) -> list[int]:
     except Exception as e:
         logger.warning(f"Vendor name resolve failed for {name!r}: {e}")
         return []
-    return [r["VendorID"] for r in rows if r.get("VendorID")]
+    return [{"vendor_id": r["VendorID"], "vendor_name": r.get("VendorName") or ""}
+            for r in rows if r.get("VendorID")]
+
+
+async def _resolve_vendor_ids(name: str, limit: int = 20) -> list[int]:
+    """Find Aspire VendorIDs whose name contains `name` (case-insensitive-ish contains)."""
+    return [v["vendor_id"] for v in await _resolve_vendors(name, limit)]
 
 
 async def _shape_receipts(records: list[dict]) -> list[dict]:
