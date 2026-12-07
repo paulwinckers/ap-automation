@@ -759,6 +759,166 @@ async def job_margin(opportunity_id: int):
     }
 
 
+# ── Job margin what-if planning (Phase 2): plan POs/labour, see the margin move ─
+
+class PlannedMaterial(BaseModel):
+    description: Optional[str] = None
+    vendor:      Optional[str] = None
+    qty:         Optional[float] = None
+    unit_cost:   Optional[float] = None
+    amount:      Optional[float] = None   # explicit line total; overrides qty × unit_cost
+
+
+class JobMarginPlan(BaseModel):
+    materials:      list[PlannedMaterial] = []
+    labor_hours:    Optional[float] = None   # direct hours override
+    labor_days:     Optional[float] = None   # with labor_crew → hours = days × crew × hours_per_day
+    labor_crew:     Optional[float] = None
+    hours_per_day:  Optional[float] = None
+    equipment_cost: Optional[float] = None
+    sub_cost:       Optional[float] = None
+    other_cost:     Optional[float] = None
+    notes:          Optional[str] = None
+
+
+@router.post("/job-margin/{opportunity_id}/plan")
+async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
+    """What-if margin planning for ONE job (read-only — nothing is written to Aspire).
+
+    The PM supplies planned purchasing/resource decisions — materials (with vendor,
+    qty, unit cost), and optionally a labour plan (hours, or crew × days) and
+    equipment/sub/other overrides. Returns the projected GROSS margin with those
+    decisions applied, next to the estimate budget, plus a per-vendor material
+    breakdown so you can see where the spend — and the margin — goes.
+
+    Any category not supplied falls back to the estimate budget, so a partial plan
+    (e.g. just materials) still projects a full margin.
+    """
+    from app.api.estimates import _fetch_header, _shape_header
+
+    o = await _fetch_header(opportunity_id)
+    if not o:
+        raise HTTPException(status_code=404, detail=f"No opportunity {opportunity_id}")
+    h = _shape_header(o)
+    est = h["estimate"]
+
+    contract = h.get("won_dollars") or est.get("price")
+    est_hours = est.get("labor_hours")
+    est_labor = est.get("labor_cost")
+    implied_rate = round(est_labor / est_hours, 2) if (est_labor and est_hours) else None
+
+    # ── Labour: scenario hours > crew×days > current schedule > estimate ──────
+    hpd = plan.hours_per_day or DEFAULT_HOURS_PER_DAY
+    if plan.labor_hours is not None:
+        planned_hours, labor_source = plan.labor_hours, "scenario_hours"
+    elif plan.labor_days is not None and plan.labor_crew is not None:
+        planned_hours, labor_source = plan.labor_days * plan.labor_crew * hpd, "scenario_crew_days"
+    else:
+        sched = await _scheduled_hours_for_opp(await _db(), opportunity_id)
+        if sched > 0:
+            planned_hours, labor_source = sched, "current_schedule"
+        else:
+            planned_hours, labor_source = (est_hours or 0.0), "estimate"
+    planned_labor_cost = round(planned_hours * implied_rate, 2) if implied_rate else None
+
+    # ── Materials: planned lines, grouped by vendor ──────────────────────────
+    mat_lines, by_vendor, mat_total = [], {}, 0.0
+    for m in plan.materials:
+        amt = m.amount if m.amount is not None else ((m.qty or 0) * (m.unit_cost or 0))
+        amt = round(float(amt or 0), 2)
+        mat_total += amt
+        ven = (m.vendor or "").strip() or "Unassigned"
+        mat_lines.append({"description": m.description, "vendor": ven,
+                          "qty": m.qty, "unit_cost": m.unit_cost, "amount": amt})
+        bv = by_vendor.setdefault(ven, {"vendor": ven, "cost": 0.0, "items": 0})
+        bv["cost"] = round(bv["cost"] + amt, 2)
+        bv["items"] += 1
+    has_materials = len(plan.materials) > 0
+    planned_material_cost = round(mat_total, 2) if has_materials else est.get("material_cost")
+
+    planned_equipment = plan.equipment_cost if plan.equipment_cost is not None else est.get("equipment_cost")
+    planned_sub       = plan.sub_cost       if plan.sub_cost       is not None else est.get("sub_cost")
+    planned_other     = plan.other_cost     if plan.other_cost     is not None else est.get("other_cost")
+
+    def _z(x) -> float:
+        return float(x) if x else 0.0
+
+    projected_direct = round(
+        _z(planned_labor_cost) + _z(planned_material_cost)
+        + _z(planned_equipment) + _z(planned_sub) + _z(planned_other), 2)
+    projected_gm = round(contract - projected_direct, 2) if contract is not None else None
+    projected_gm_pct = round(100 * projected_gm / contract, 1) if (projected_gm is not None and contract) else None
+    overhead = est.get("overhead")
+    projected_net = round(projected_gm - _z(overhead), 2) if projected_gm is not None else None
+
+    budget_gm = est.get("gross_margin")
+    budget_gm_pct = est.get("gross_margin_pct")
+    margin_delta = round(projected_gm - budget_gm, 2) if (projected_gm is not None and budget_gm is not None) else None
+    material_delta = (
+        round(_z(planned_material_cost) - _z(est.get("material_cost")), 2) if has_materials else None
+    )
+    labor_delta = (
+        round(_z(planned_labor_cost) - _z(est_labor), 2)
+        if (planned_labor_cost is not None and est_labor is not None) else None
+    )
+
+    return {
+        "opportunity_id": opportunity_id,
+        "name": h.get("name"),
+        "number": h.get("number"),
+        "property": h.get("property"),
+        "revenue": {"contract": contract, "basis": "won_contract" if h.get("won_dollars") else "estimate"},
+        "budget": {
+            "gross_margin": budget_gm,
+            "gross_margin_pct": budget_gm_pct,
+            "direct_cost": est.get("cost"),
+            "labor_cost": est_labor,
+            "material_cost": est.get("material_cost"),
+            "equipment_cost": est.get("equipment_cost"),
+            "sub_cost": est.get("sub_cost"),
+            "other_cost": est.get("other_cost"),
+            "overhead": overhead,
+            "net_profit": est.get("net_profit"),
+        },
+        "plan": {
+            "labor": {
+                "hours": round(planned_hours, 1),
+                "source": labor_source,
+                "rate": implied_rate,
+                "cost": planned_labor_cost,
+            },
+            "materials": {
+                "total": planned_material_cost,
+                "from_plan": has_materials,
+                "by_vendor": sorted(by_vendor.values(), key=lambda x: -x["cost"]),
+                "lines": mat_lines,
+            },
+            "equipment_cost": planned_equipment,
+            "sub_cost": planned_sub,
+            "other_cost": planned_other,
+            "direct_cost": projected_direct,
+            "projected_gross_margin": projected_gm,
+            "projected_gross_margin_pct": projected_gm_pct,
+            "projected_net_profit": projected_net,
+        },
+        "vs_budget": {
+            "margin_delta": margin_delta,
+            "margin_pct_delta": round(projected_gm_pct - budget_gm_pct, 1) if (projected_gm_pct is not None and budget_gm_pct is not None) else None,
+            "material_delta": material_delta,
+            "labor_delta": labor_delta,
+        },
+        "notes": plan.notes,
+        "assumptions": [
+            "Read-only what-if — nothing is written to Aspire.",
+            "GROSS margin = revenue − direct cost (labour/materials/equipment/sub/other); overhead is below it.",
+            "Labour cost = planned hours × rate derived from the estimate (EstLaborCost / EstLaborHours). "
+            "Hours come from the scenario, else the current board schedule, else the estimate.",
+            "Any category not in the plan uses the estimate budget, so a partial plan still projects a full margin.",
+        ],
+        "aspire_url": h.get("aspire_url"),
+    }
+
+
 # ── Pipeline (whole queue: schedule + crew + $ + billing) ─────────────────────
 
 _pipeline_inv_cache: dict[int, tuple[dict, float]] = {}

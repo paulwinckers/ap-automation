@@ -229,6 +229,50 @@ async def get_job_margin(opportunity_id: int) -> dict:
 
 
 @mcp.tool()
+async def plan_job_margin(
+    opportunity_id: int,
+    materials: Optional[list[dict]] = None,
+    labor_hours: Optional[float] = None,
+    labor_days: Optional[float] = None,
+    labor_crew: Optional[float] = None,
+    hours_per_day: Optional[float] = None,
+    equipment_cost: Optional[float] = None,
+    sub_cost: Optional[float] = None,
+    other_cost: Optional[float] = None,
+    notes: Optional[str] = None,
+) -> dict:
+    """What-if margin planner for ONE construction job — model purchasing + labour decisions and
+    see where the margin lands, BEFORE anything is bought. Read-only: nothing is written to Aspire.
+
+    This is the planning layer on top of get_job_margin. The PM describes the plan; you pass it in:
+      - materials: list of planned purchases, each a dict {description, vendor, qty, unit_cost}
+        (or {description, vendor, amount} for a lump sum). Total + a per-vendor breakdown come back,
+        so "where am I buying this and what does it do to the margin" is explicit.
+      - labour (any one): labor_hours (direct), OR labor_days + labor_crew (+ hours_per_day, default
+        the board's day length) to model "run N crew for D days". If you give neither, it uses the
+        job's current board schedule, else the estimate.
+      - equipment_cost / sub_cost / other_cost: optional overrides; each category not supplied falls
+        back to the estimate budget, so a partial plan (e.g. just materials) still projects a full margin.
+      - notes: free-text scenario label to echo back.
+
+    Returns budget (estimate) vs plan (your decisions) vs projected GROSS margin $ and %, projected
+    net profit, and vs_budget deltas (margin, material, labour). Use it to answer "if I buy soil from
+    Amrize at $38×40 and run 3 crew for 5 days, where does the margin go?" Render the before/after as a
+    waterfall or a budget-vs-plan comparison. Get opportunity_id from list_estimates / search / the
+    construction tools; get live committed POs from list_purchase_orders / get_purchase_order.
+    """
+    body: dict = {"materials": materials or []}
+    for k, v in (
+        ("labor_hours", labor_hours), ("labor_days", labor_days), ("labor_crew", labor_crew),
+        ("hours_per_day", hours_per_day), ("equipment_cost", equipment_cost),
+        ("sub_cost", sub_cost), ("other_cost", other_cost), ("notes", notes),
+    ):
+        if v is not None:
+            body[k] = v
+    return await _post(f"/construction/schedule/job-margin/{opportunity_id}/plan", body)
+
+
+@mcp.tool()
 async def get_month_financials(month: Optional[str] = None) -> dict:
     """All-divisions revenue for a month: expected (budgeted) vs earned-to-date, total AND
     by division (maintenance / construction / snow / irrigation). `month` = 'YYYY-MM'
