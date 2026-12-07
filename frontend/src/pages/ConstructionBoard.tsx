@@ -13,9 +13,9 @@ import { Link } from 'react-router-dom';
 import {
   getScheduleWeek, createBlock, updateBlock, deleteBlock, createLabel, deleteLabel,
   listCrew, addCrew, updateCrew, deleteCrew, getJobScope, archiveJob, unarchiveJob,
-  getScheduledRevenue,
+  getScheduledRevenue, getJobMargin,
   type ScheduleWeek, type ScheduleBlock, type ScheduleBacklogJob, type BlockInput, type CrewMember, type ScheduleStatus,
-  type ScheduledRevenue,
+  type ScheduledRevenue, type JobMargin,
 } from '../lib/api';
 
 const NAVY = '#1A5376';
@@ -1085,6 +1085,7 @@ function MonthRevenueCard({ month, header, compact, refreshKey }: { month: strin
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState(false);
+  const [expandedOpp, setExpandedOpp] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -1183,31 +1184,148 @@ function MonthRevenueCard({ month, header, compact, refreshKey }: { month: strin
       {/* Per-job breakdown */}
       {open && jobs.length > 0 && (
         <div style={{ marginTop: 10, borderTop: '1px solid #f1f5f9', paddingTop: 8, maxHeight: 220, overflowY: 'auto' }}>
-          {jobs.map((j, i) => (
-            <div key={(j.opportunity_id ?? 'x') + '-' + i} style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '3px 0', fontSize: 12 }}>
-              <span style={{ flex: 1, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={j.job_label || ''}>{j.job_label || '(unnamed)'}</span>
-              <span style={{ color: '#9ca3af', fontSize: 10, flexShrink: 0 }}>{Math.round(j.hours)}h{j.estimate_hours ? ` of ${Math.round(j.estimate_hours)}h` : ''}</span>
-              <span style={{ flexShrink: 0, minWidth: 74, textAlign: 'right', fontSize: 10.5, fontWeight: 700 }}
-                title="Estimated gross margin % → actual gross margin % to-date">
-                {j.est_margin_pct != null
-                  ? <span style={{ color: MARGIN_GREEN }}>{Math.round(j.est_margin_pct)}%</span>
-                  : <span style={{ color: '#cbd5e1' }}>—</span>}
-                {j.act_margin_pct != null && j.act_margin_pct !== 0 && (
-                  <>
-                    <span style={{ color: '#9ca3af', fontWeight: 500 }}> → </span>
-                    <span style={{ color: (j.est_margin_pct != null && j.act_margin_pct < j.est_margin_pct) ? '#dc2626' : '#16a34a' }}>
-                      {Math.round(j.act_margin_pct)}%
-                    </span>
-                  </>
-                )}
-              </span>
-              <span style={{ fontWeight: 700, color: j.total_value == null ? '#b45309' : NAVY, flexShrink: 0, minWidth: 58, textAlign: 'right' }}>
-                {j.total_value == null ? 'no $' : money0(j.revenue)}
-              </span>
-            </div>
-          ))}
+          {jobs.map((j, i) => {
+            const oid = j.opportunity_id;
+            const isOpen = oid != null && expandedOpp === oid;
+            return (
+              <div key={(oid ?? 'x') + '-' + i}>
+                <div
+                  onClick={oid != null ? () => setExpandedOpp(p => p === oid ? null : oid) : undefined}
+                  title={oid != null ? 'Click for the margin cockpit' : (j.job_label || '')}
+                  style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '3px 2px', fontSize: 12,
+                    cursor: oid != null ? 'pointer' : 'default', borderRadius: 5,
+                    background: isOpen ? '#f0fdfa' : 'transparent' }}>
+                  <span style={{ width: 10, flexShrink: 0, color: '#94a3b8', fontSize: 9 }}>{oid != null ? (isOpen ? '▾' : '▸') : ''}</span>
+                  <span style={{ flex: 1, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={j.job_label || ''}>{j.job_label || '(unnamed)'}</span>
+                  <span style={{ color: '#9ca3af', fontSize: 10, flexShrink: 0 }}>{Math.round(j.hours)}h{j.estimate_hours ? ` of ${Math.round(j.estimate_hours)}h` : ''}</span>
+                  <span style={{ flexShrink: 0, minWidth: 74, textAlign: 'right', fontSize: 10.5, fontWeight: 700 }}
+                    title="Estimated gross margin % → actual gross margin % to-date">
+                    {j.est_margin_pct != null
+                      ? <span style={{ color: MARGIN_GREEN }}>{Math.round(j.est_margin_pct)}%</span>
+                      : <span style={{ color: '#cbd5e1' }}>—</span>}
+                    {j.act_margin_pct != null && j.act_margin_pct !== 0 && (
+                      <>
+                        <span style={{ color: '#9ca3af', fontWeight: 500 }}> → </span>
+                        <span style={{ color: (j.est_margin_pct != null && j.act_margin_pct < j.est_margin_pct) ? '#dc2626' : '#16a34a' }}>
+                          {Math.round(j.act_margin_pct)}%
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  <span style={{ fontWeight: 700, color: j.total_value == null ? '#b45309' : NAVY, flexShrink: 0, minWidth: 58, textAlign: 'right' }}>
+                    {j.total_value == null ? 'no $' : money0(j.revenue)}
+                  </span>
+                </div>
+                {isOpen && oid != null && <JobMarginInlinePanel oppId={oid} jobLabel={j.job_label} />}
+              </div>
+            );
+          })}
         </div>
       )}
+    </div>
+  );
+}
+
+// Inline margin cockpit — a quick in-portal glance (budget → committed → projected
+// GM%, committed POs, labour variance) that drills into the row. The deep what-if and
+// lock-in live with the agent: the "Ask Claude" button copies a ready-to-paste prompt.
+function JobMarginInlinePanel({ oppId, jobLabel }: { oppId: number; jobLabel: string | null }) {
+  const [m, setM] = useState<JobMargin | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true); setErr('');
+    getJobMargin(oppId)
+      .then(d => { if (!cancelled) setM(d); })
+      .catch(e => { if (!cancelled) setErr((e as Error).message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [oppId]);
+
+  const pct = (x?: number | null) => x == null ? '—' : `${Math.round(x)}%`;
+  const matRow = m?.budget.direct_categories.find(c => c.category === 'Materials');
+  const matBudget = matRow?.budget_cost ?? null;
+  const matCommitted = m?.committed?.materials ?? null;
+  const matRemaining = (matBudget != null && matCommitted != null) ? Math.round(matBudget - matCommitted) : null;
+
+  const budgetPct = m?.budget.gross_margin_pct ?? null;
+  const projPct = m?.projection.committed_adjusted_pct ?? null;
+  const actPct = m?.actual.gross_margin_pct ?? null;
+  const projColor = (projPct != null && budgetPct != null && projPct < budgetPct) ? '#dc2626' : MARGIN_GREEN;
+
+  function askClaude() {
+    const prompt = `Open the margin cockpit for "${jobLabel || ''}" (opportunity ${oppId}). `
+      + `Walk budget → committed → projected gross margin, then help me plan the remaining POs `
+      + `(pick vendors, set costs) and lock them in.`;
+    navigator.clipboard?.writeText(prompt).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }).catch(() => {});
+  }
+
+  const lbl: React.CSSProperties = { fontSize: 9.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '.04em' };
+
+  return (
+    <div style={{ margin: '2px 0 8px 10px', padding: '9px 11px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 12 }}>
+      {loading ? <div style={{ color: '#9ca3af', fontSize: 11 }}>Loading margin…</div>
+      : err ? <div style={{ color: '#b91c1c', fontSize: 11 }}>{err}</div>
+      : m ? (
+        <>
+          {/* GM% trail: budget → projected → actual */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div><div style={lbl}>Budget GM</div><div style={{ fontWeight: 800, color: MARGIN_GREEN }}>{pct(budgetPct)}</div></div>
+            <span style={{ color: '#cbd5e1' }}>→</span>
+            <div title="Committed-adjusted: labour at the scheduled cost + each non-labour category at the higher of committed-so-far or budget">
+              <div style={lbl}>Projected</div><div style={{ fontWeight: 800, color: projColor }}>{pct(projPct)}</div>
+            </div>
+            {actPct != null && actPct !== 0 && (
+              <>
+                <span style={{ color: '#cbd5e1' }}>→</span>
+                <div><div style={lbl}>Actual</div><div style={{ fontWeight: 800, color: (budgetPct != null && actPct < budgetPct) ? '#dc2626' : '#16a34a' }}>{pct(actPct)}</div></div>
+              </>
+            )}
+            <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+              <div style={lbl}>Contract</div><div style={{ fontWeight: 800, color: NAVY }}>{money0(m.revenue.contract || 0)}</div>
+            </div>
+          </div>
+
+          {/* Committed + labour */}
+          <div style={{ marginTop: 8, display: 'flex', gap: 14, flexWrap: 'wrap', borderTop: '1px dashed #e2e8f0', paddingTop: 7 }}>
+            <div>
+              <div style={lbl}>Committed POs</div>
+              <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                {m.committed ? `${money0(m.committed.direct_total)} · ${m.committed.receipt_count} PO${m.committed.receipt_count === 1 ? '' : 's'}` : '—'}
+              </div>
+            </div>
+            {matRemaining != null && (
+              <div>
+                <div style={lbl}>Material budget left</div>
+                <div style={{ fontWeight: 700, color: matRemaining < 0 ? '#dc2626' : '#0f172a' }}>{money0(matRemaining)}</div>
+              </div>
+            )}
+            <div>
+              <div style={lbl}>Labour sched / est</div>
+              <div style={{ fontWeight: 700, color: (m.labor.cost_variance != null && m.labor.cost_variance > 0) ? '#dc2626' : '#0f172a' }}>
+                {Math.round(m.labor.scheduled_hours || 0)}h / {Math.round(m.labor.estimated_hours || 0)}h
+                {m.labor.cost_variance != null && m.labor.cost_variance !== 0 && (
+                  <span style={{ fontWeight: 600, fontSize: 11 }}> ({m.labor.cost_variance > 0 ? '+' : ''}{money0(m.labor.cost_variance)})</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Hand-off */}
+          <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button onClick={askClaude} style={{ background: NAVY, color: '#fff', border: 'none', borderRadius: 6, padding: '5px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+              {copied ? 'Prompt copied ✓' : 'Ask Claude: what-if + lock in'}
+            </button>
+            {m.aspire_url && (
+              <a href={m.aspire_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11, fontWeight: 700, color: NAVY, textDecoration: 'none' }}>Aspire ↗</a>
+            )}
+            <span style={{ marginLeft: 'auto', fontSize: 10, color: '#94a3b8' }}>Projected = committed + schedule</span>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

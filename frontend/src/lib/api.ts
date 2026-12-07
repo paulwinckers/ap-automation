@@ -2304,6 +2304,42 @@ export interface ScheduledRevenue {
 export async function getScheduledRevenue(month: string): Promise<ScheduledRevenue> {
   return request('GET', `/construction/schedule/revenue?month=${encodeURIComponent(month)}`);
 }
+
+// Per-job margin cockpit (read). The inline board panel shows a summary; the agent
+// (get_job_margin / plan_job_margin / raise_purchase_order) handles the deep what-if.
+export interface JobMarginReceipt {
+  receipt_id: number | null; number: number | null; vendor_name: string | null;
+  status: string | null; received_date: string | null; cost: number | null; total_with_tax: number | null;
+  aspire_url?: string | null;
+}
+export interface JobMargin {
+  opportunity_id: number; name: string | null; number: number | null; property: string | null;
+  percent_complete?: number | null;
+  revenue: { contract: number | null; basis: string };
+  budget: {
+    direct_cost: number | null; gross_margin: number | null; gross_margin_pct: number | null;
+    overhead: number | null; net_profit: number | null; labor_hours: number | null; labor_cost: number | null;
+    direct_categories: { category: string; budget_cost: number | null; budget_hours?: number | null; committed_cost: number | null }[];
+  };
+  labor: {
+    implied_rate: number | null; estimated_hours: number | null; scheduled_hours: number | null;
+    hours_variance: number | null; committed_cost: number | null; cost_variance: number | null; actual_hours: number | null;
+  };
+  actual: { cost: number | null; earned_revenue: number | null; gross_margin_pct: number | null };
+  committed: {
+    materials: number; equipment: number; sub: number; other: number; labor: number;
+    direct_total: number; extra_costs_total: number; receipt_count: number; ticket_count: number;
+    receipts: JobMarginReceipt[];
+  } | null;
+  projection: {
+    schedule_adjusted_margin: number | null; schedule_adjusted_pct: number | null;
+    committed_adjusted_margin: number | null; committed_adjusted_pct: number | null;
+  };
+  aspire_url: string | null;
+}
+export async function getJobMargin(opportunityId: number): Promise<JobMargin> {
+  return request('GET', `/construction/schedule/job-margin/${opportunityId}`);
+}
 export async function listCrew(includeInactive = false): Promise<CrewMember[]> {
   const r = await request<{ crew: CrewMember[] }>('GET', `/construction/schedule/crew${includeInactive ? '?include_inactive=true' : ''}`);
   return r.crew;
