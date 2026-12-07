@@ -427,7 +427,16 @@ class QBOClient:
         #    name and QBO name share a key word but differ in the rest
         #    (e.g. "LORDCO PARTS LTD" vs "Lordco Auto Parts").
         #    Done BEFORE the inactive search so active accounts are always preferred.
+        #
+        #    SAFETY: only accept a candidate whose name contains EVERY meaningful token
+        #    of the query, not just the one searched word. Without this, a two-word
+        #    personal name like "Paul Winckers" matched any vendor sharing the surname
+        #    and grabbed the first one QBO returned (e.g. "Matteo Winckers") — posting
+        #    the expense to the wrong person. Requiring all tokens keeps the documented
+        #    "LORDCO PARTS LTD" → "Lordco Auto Parts" case working (query tokens are a
+        #    subset of the candidate) while blocking different-person/company matches.
         words = [w for w in like_base.split() if len(w) >= 5]
+        required = [w.lower() for w in like_base.split() if len(w) >= 4]
         if words:
             first_word = words[0].replace("&", "&amp;").replace("'", "\\'")
             result = await self._get(
@@ -435,9 +444,17 @@ class QBOClient:
                 {"query": f"SELECT * FROM Vendor WHERE DisplayName LIKE '%{first_word}%' MAXRESULTS 10"},
             )
             for v in result.get("QueryResponse", {}).get("Vendor", []):
-                if "deleted" not in v.get("DisplayName", "").lower():
-                    logger.info(f"First-word vendor match: '{vendor_name}' → '{v['DisplayName']}' (word: '{first_word}')")
+                name = v.get("DisplayName", "")
+                if "deleted" in name.lower():
+                    continue
+                name_l = name.lower()
+                if all(tok in name_l for tok in required):
+                    logger.info(f"First-word vendor match: '{vendor_name}' → '{name}' (word: '{first_word}')")
                     return v
+                logger.info(
+                    f"First-word fallback skipped '{name}' for query '{vendor_name}' — "
+                    f"missing tokens {[t for t in required if t not in name_l]}"
+                )
 
         # 4. Partial match (inactive, non-deleted) — last resort to prevent creating duplicates
         #    when a vendor was deactivated. Not used for reconciliation (active preferred above).
