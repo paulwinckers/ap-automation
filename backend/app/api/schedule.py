@@ -422,6 +422,14 @@ def _pos(x) -> Optional[float]:
         return None
 
 
+def _f(x) -> Optional[float]:
+    """Parse to a float (sign preserved; change orders can be negative), else None."""
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
 async def _opp_values() -> dict:
     """Map opportunity_id → {"dollars": contract $, "est_hours": estimated labour hours}.
     Dollars = WonDollars (won contract), else EstimatedDollars. Hours = EstimatedLaborHours.
@@ -440,6 +448,9 @@ async def _opp_values() -> dict:
             out[oid] = {
                 "dollars": _pos(o.get("WonDollars")) or _pos(o.get("EstimatedDollars")),
                 "est_hours": _pos(o.get("EstimatedLaborHours")),
+                "est_margin": _f(o.get("EstimatedGrossMarginDollars")),
+                "est_margin_pct": _f(o.get("EstimatedGrossMarginPercent")),
+                "act_margin_pct": _f(o.get("ActualGrossMarginPercent")),
             }
     except Exception as e:
         logger.warning(f"revenue: opp values fetch failed: {e}")
@@ -523,6 +534,7 @@ async def scheduled_revenue(month: Optional[str] = Query(None)):
 
     jobs = []
     total_rev = 0.0
+    total_est_margin = 0.0
     total_hours = 0.0
     missing = 0
     for g in agg.values():
@@ -537,9 +549,16 @@ async def scheduled_revenue(month: Optional[str] = Query(None)):
         if not val or not est_hours:
             missing += 1
             revenue = 0.0
+            est_margin = 0.0
         else:
-            revenue = val * (month_hours / est_hours)
+            ratio = month_hours / est_hours
+            revenue = val * ratio
+            # Allocate the job's estimated gross margin $ by the same hours ratio as
+            # revenue, so the month's margin is internally consistent with its revenue.
+            est_margin_total = v.get("est_margin") if v else None
+            est_margin = est_margin_total * ratio if est_margin_total is not None else 0.0
         total_rev += revenue
+        total_est_margin += est_margin
         jobs.append({
             "opportunity_id": oid,
             "job_label": g["job_label"],
@@ -547,6 +566,9 @@ async def scheduled_revenue(month: Optional[str] = Query(None)):
             "estimate_hours": round(est_hours, 1) if est_hours else None,
             "hours": round(month_hours, 1),
             "revenue": round(revenue, 2),
+            "est_margin": round(est_margin, 2),
+            "est_margin_pct": (v.get("est_margin_pct") if v else None),
+            "act_margin_pct": (v.get("act_margin_pct") if v else None),
         })
     jobs.sort(key=lambda j: j["revenue"], reverse=True)
 
@@ -587,6 +609,8 @@ async def scheduled_revenue(month: Optional[str] = Query(None)):
     return {
         "month": month_key,
         "total_revenue": round(total_rev, 2),
+        "total_est_margin": round(total_est_margin, 2),
+        "total_est_margin_pct": round(100 * total_est_margin / total_rev, 1) if total_rev else None,
         "total_hours": round(total_hours, 1),
         "available_hours": round(available_hours, 1),
         "capacity_crew": cap_crew,

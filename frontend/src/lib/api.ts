@@ -2291,9 +2291,12 @@ export interface ScheduledRevenueJob {
   opportunity_id: number | null; job_label: string | null;
   total_value: number | null; estimate_hours: number | null;
   hours: number; revenue: number;
+  est_margin?: number; est_margin_pct?: number | null; act_margin_pct?: number | null;
 }
 export interface ScheduledRevenue {
-  month: string; total_revenue: number; total_hours: number;
+  month: string; total_revenue: number;
+  total_est_margin?: number; total_est_margin_pct?: number | null;
+  total_hours: number;
   available_hours: number; capacity_crew: number; working_days: number;
   off_crew_days: number; hours_per_day: number; utilization_pct: number | null;
   jobs: ScheduledRevenueJob[]; job_count: number; missing_value: number;

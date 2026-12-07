@@ -19,6 +19,7 @@ import {
 } from '../lib/api';
 
 const NAVY = '#1A5376';
+const MARGIN_GREEN = '#0f766e';  // estimated gross-margin accents on the revenue strip
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const HORIZONS = [1, 2, 4, 8, 12];
 
@@ -1107,6 +1108,13 @@ function MonthRevenueCard({ month, header, compact, refreshKey }: { month: strin
         <div style={{ fontWeight: 800, fontSize: 12, color: '#64748b', marginBottom: 6 }}>{monthLabel(month)}</div>
         <div style={{ fontSize: 19, fontWeight: 800, color: NAVY, lineHeight: 1.1 }}>{loading ? '…' : money0(data?.total_revenue || 0)}</div>
         <div style={revCapLbl}>Scheduled revenue</div>
+        {!loading && data?.total_est_margin != null && (
+          <div style={{ marginTop: 4, fontSize: 13, fontWeight: 800, color: MARGIN_GREEN, lineHeight: 1.1 }}>
+            {money0(data.total_est_margin)}
+            {data.total_est_margin_pct != null && <span style={{ fontWeight: 600, color: '#64748b', fontSize: 10.5 }}> · {data.total_est_margin_pct}%</span>}
+            <div style={revCapLbl}>Est. margin</div>
+          </div>
+        )}
         <div style={{ marginTop: 6, fontSize: 13, fontWeight: 800, color: '#0f172a' }}>
           {loading ? '' : `${fmtH(data?.total_hours)}h`}
           {!loading && data && data.available_hours > 0 && (
@@ -1130,6 +1138,15 @@ function MonthRevenueCard({ month, header, compact, refreshKey }: { month: strin
         <div>
           <div style={{ fontSize: 22, fontWeight: 800, color: NAVY, lineHeight: 1.1 }}>{loading ? '…' : money0(data?.total_revenue || 0)}</div>
           <div style={revCapLbl}>Scheduled revenue</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 800, color: MARGIN_GREEN, lineHeight: 1.1 }}>
+            {loading ? '…' : money0(data?.total_est_margin || 0)}
+            {!loading && data?.total_est_margin_pct != null && (
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#64748b' }}> · {data.total_est_margin_pct}%</span>
+            )}
+          </div>
+          <div style={revCapLbl} title="Estimated gross margin on the jobs scheduled this month, allocated by labour hours like revenue. Overhead is below gross margin.">Est. gross margin</div>
         </div>
         <div>
           <div style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', lineHeight: 1.1 }}>
@@ -1170,6 +1187,20 @@ function MonthRevenueCard({ month, header, compact, refreshKey }: { month: strin
             <div key={(j.opportunity_id ?? 'x') + '-' + i} style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '3px 0', fontSize: 12 }}>
               <span style={{ flex: 1, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={j.job_label || ''}>{j.job_label || '(unnamed)'}</span>
               <span style={{ color: '#9ca3af', fontSize: 10, flexShrink: 0 }}>{Math.round(j.hours)}h{j.estimate_hours ? ` of ${Math.round(j.estimate_hours)}h` : ''}</span>
+              <span style={{ flexShrink: 0, minWidth: 74, textAlign: 'right', fontSize: 10.5, fontWeight: 700 }}
+                title="Estimated gross margin % → actual gross margin % to-date">
+                {j.est_margin_pct != null
+                  ? <span style={{ color: MARGIN_GREEN }}>{Math.round(j.est_margin_pct)}%</span>
+                  : <span style={{ color: '#cbd5e1' }}>—</span>}
+                {j.act_margin_pct != null && j.act_margin_pct !== 0 && (
+                  <>
+                    <span style={{ color: '#9ca3af', fontWeight: 500 }}> → </span>
+                    <span style={{ color: (j.est_margin_pct != null && j.act_margin_pct < j.est_margin_pct) ? '#dc2626' : '#16a34a' }}>
+                      {Math.round(j.act_margin_pct)}%
+                    </span>
+                  </>
+                )}
+              </span>
               <span style={{ fontWeight: 700, color: j.total_value == null ? '#b45309' : NAVY, flexShrink: 0, minWidth: 58, textAlign: 'right' }}>
                 {j.total_value == null ? 'no $' : money0(j.revenue)}
               </span>
