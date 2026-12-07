@@ -21,6 +21,12 @@ from app.models.invoice import InvoiceExtraction
 
 logger = logging.getLogger(__name__)
 
+# Output-token budget for extraction calls. A long itemized receipt (e.g. a 40+
+# line grocery slip on a company card) can produce more JSON than a small cap
+# allows; when the response hits the cap it is truncated mid-object and the JSON
+# fails to parse ("invalid JSON from Claude"). 8192 comfortably fits long receipts.
+EXTRACTION_MAX_TOKENS = 8192
+
 EXTRACTION_PROMPT = """
 You are an accounts payable assistant for a Canadian landscaping company.
 Extract all data from this vendor invoice and return ONLY a JSON object.
@@ -179,7 +185,7 @@ class InvoiceExtractor:
         logger.info("Calling Claude for receipt extraction from HTML email body")
         message = await self.client.messages.create(
             model="claude-sonnet-5-5",
-            max_tokens=2048,
+            max_tokens=EXTRACTION_MAX_TOKENS,
             messages=[{
                 "role": "user",
                 "content": f"Email body text:\n\n{plain_text[:8000]}\n\n{RECEIPT_EXTRACTION_PROMPT}",
@@ -213,11 +219,17 @@ class InvoiceExtractor:
 
         message = await self.client.messages.create(
             model="claude-sonnet-5-5",
-            max_tokens=2048,
+            max_tokens=EXTRACTION_MAX_TOKENS,
             messages=[{"role": "user", "content": [file_content, {"type": "text", "text": CREDIT_MEMO_EXTRACTION_PROMPT}]}],
         )
         raw_text = _text_block(message).strip()
-        logger.info(f"Claude credit memo extraction response: {raw_text[:300]}")
+        logger.info(f"Claude credit memo extraction response (stop={message.stop_reason}): {raw_text[:300]}")
+        if message.stop_reason == "max_tokens":
+            logger.error(f"Credit memo response truncated at the token cap. Raw[:200]: {raw_text[:200]}")
+            raise ValueError(
+                "Receipt too long to read in full — the response was cut off. "
+                "Try a clearer photo, or photograph the receipt in sections."
+            )
         if raw_text.startswith("```"):
             raw_text = raw_text.split("```")[1]
             if raw_text.startswith("json"):
@@ -250,7 +262,7 @@ class InvoiceExtractor:
             plain_text = re.sub(r"\s+", " ", plain_text).strip()
             message = await self.client.messages.create(
                 model="claude-sonnet-5-5",
-                max_tokens=2048,
+                max_tokens=EXTRACTION_MAX_TOKENS,
                 messages=[
                     {
                         "role": "user",
@@ -284,7 +296,7 @@ class InvoiceExtractor:
 
             message = await self.client.messages.create(
                 model="claude-sonnet-5-5",
-                max_tokens=2048,
+                max_tokens=EXTRACTION_MAX_TOKENS,
                 messages=[
                     {
                         "role": "user",
@@ -300,7 +312,17 @@ class InvoiceExtractor:
             )
 
         raw_text = _text_block(message).strip()
-        logger.info(f"Claude extraction response: {raw_text[:300]}")
+        logger.info(f"Claude extraction response (stop={message.stop_reason}): {raw_text[:300]}")
+
+        # Truncation guard: if the model hit the token cap the JSON is cut off
+        # mid-object (or empty), so give a clear, actionable error instead of a
+        # cryptic JSON parse failure.
+        if message.stop_reason == "max_tokens":
+            logger.error(f"Extraction response truncated at the token cap (stop=max_tokens). Raw[:200]: {raw_text[:200]}")
+            raise ValueError(
+                "Receipt too long to read in full — the response was cut off. "
+                "Try a clearer photo, or photograph the receipt in sections."
+            )
 
         # Strip markdown code fences if Claude wrapped the JSON
         if raw_text.startswith("```"):
