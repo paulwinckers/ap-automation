@@ -574,12 +574,30 @@ async def search_ticket_notes(query: str = "", service_contains: str = "",
 
 
 @mcp.tool()
-async def get_work_tickets(opportunity_id: int) -> dict:
+async def get_work_tickets(
+    opportunity_id: Optional[int] = None,
+    opportunity_number: Optional[int] = None,
+) -> dict:
     """Work tickets (site visits) for one job, from Aspire: each ticket's status,
-    scheduled/complete dates, crew leader, estimated vs actual hours and cost, and visit
-    notes — plus roll-up totals. Use the opportunity_id from list_due_actions or a
-    customer's jobs (get_customer_360) to answer questions like 'what's the status of job
-    X', 'how many hours have we logged', or 'what did the crew note on the last visit'."""
+    scheduled/complete dates, crew leader, estimated vs actual hours and cost, visit notes and
+    photos — plus roll-up totals. Answers 'what's the status of job X', 'how many hours have we
+    logged', 'what did the crew note on the last visit'.
+
+    Pass EXACTLY ONE of:
+      - opportunity_number: the job number a user reads off Aspire or asks about (e.g. 1518).
+        SAFE default when someone gives you a job number — it resolves the number to the real
+        internal id first, so you never pull the wrong job. The reply echoes
+        `resolved_opportunity_id` + `opportunity` (name/property/billing). If the number maps to
+        several jobs you get `ambiguous: true` + `candidates` (pick an opportunity_id).
+      - opportunity_id: Aspire's INTERNAL OpportunityID (from list_due_actions, get_customer_360,
+        etc.). Only use this when you have the true internal id — a job NUMBER passed here returns
+        a different job (or nothing), because number ≠ id.
+    """
+    if (opportunity_id is None) == (opportunity_number is None):
+        return {"error": "Pass exactly one of opportunity_number (what users see) or "
+                         "opportunity_id (the internal id from get_customer_360 etc.)."}
+    if opportunity_number is not None:
+        return await _get(f"/customer/opportunity-by-number/{opportunity_number}/tickets")
     return await _get(f"/customer/opportunity/{opportunity_id}/tickets")
 
 

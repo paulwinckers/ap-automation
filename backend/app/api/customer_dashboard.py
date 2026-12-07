@@ -785,11 +785,44 @@ async def _fetch_opp_tickets(opp_id: int) -> list[dict]:
         return []
 
 
-@router.get("/opportunity/{opp_id}/tickets", dependencies=[Depends(require_access)])
-async def opportunity_tickets(opp_id: int):
-    """Work tickets (site visits) for one job: status, scheduled/complete dates, crew lead,
-    estimated vs actual hours and cost, and visit notes, plus roll-up totals. Powers the agent's
-    work-ticket queries ('what's the status / how many hours on job X')."""
+async def _resolve_opp_id_from_number(number: int) -> list[dict]:
+    """Resolve a user-facing OpportunityNumber (what shows in Aspire) to its internal
+    OpportunityID(s). OpportunityNumber IS OData-filterable (unlike WorkTicketNumber), so a
+    direct filter suffices; we still try int then quoted for tenants that store it as a string.
+    Returns a list (normally one) with opportunity_id / opportunity_number / name / property /
+    status so the caller can disambiguate rather than guess."""
+    sel = ("OpportunityID,OpportunityNumber,OpportunityName,PropertyName,"
+           "BillingCompanyName,OpportunityStatusName,DivisionName")
+    rows: list = []
+    for filt in (f"OpportunityNumber eq {number}", f"OpportunityNumber eq '{number}'"):
+        try:
+            res = await _aspire._get("Opportunities", {"$filter": filt, "$select": sel, "$top": "10"})
+            rows = _aspire._extract_list(res)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Opportunity filter '{filt}' failed: {e}")
+            rows = []
+        if rows:
+            break
+    out: list[dict] = []
+    seen: set[int] = set()
+    for o in rows:
+        oid = o.get("OpportunityID")
+        if oid and oid not in seen:
+            seen.add(oid)
+            out.append({
+                "opportunity_id":     oid,
+                "opportunity_number": o.get("OpportunityNumber"),
+                "name":               o.get("OpportunityName"),
+                "property_name":      o.get("PropertyName"),
+                "billing_company":    o.get("BillingCompanyName"),
+                "status":             o.get("OpportunityStatusName"),
+                "division":           o.get("DivisionName"),
+            })
+    return out
+
+
+async def _opp_tickets_payload(opp_id: int) -> dict:
+    """Build the work-ticket roll-up for one opportunity (by internal OpportunityID)."""
     rows = await _fetch_opp_tickets(opp_id)
     svc = await _fetch_service_names([opp_id]) if rows else {}
     tids = [r.get("WorkTicketID") for r in rows if r.get("WorkTicketID")]
@@ -850,6 +883,40 @@ async def opportunity_tickets(opp_id: int):
     photo_count = sum(len(p) for p in aspire_photos.values())
     return {"opportunity_id": opp_id, "ticket_count": len(tickets), "totals": tot,
             "tickets": tickets, "photo_count": photo_count}
+
+
+@router.get("/opportunity/{opp_id}/tickets", dependencies=[Depends(require_access)])
+async def opportunity_tickets(opp_id: int):
+    """Work tickets (site visits) for one job: status, scheduled/complete dates, crew lead,
+    estimated vs actual hours and cost, and visit notes, plus roll-up totals. Powers the agent's
+    work-ticket queries ('what's the status / how many hours on job X').
+
+    NOTE: `opp_id` is Aspire's internal OpportunityID, NOT the OpportunityNumber shown in the
+    Aspire UI (they differ). To look up by the number a user sees, use
+    /opportunity-by-number/{opp_number}/tickets instead."""
+    return await _opp_tickets_payload(opp_id)
+
+
+@router.get("/opportunity-by-number/{opp_number}/tickets", dependencies=[Depends(require_access)])
+async def opportunity_tickets_by_number(opp_number: int):
+    """Work tickets for a job looked up by the OpportunityNumber a user reads off Aspire (not the
+    internal OpportunityID). Resolves the number to its real OpportunityID first, so a number can
+    never be silently mistaken for an ID. Returns the resolved opportunity alongside the tickets.
+
+    - No match  → 404.
+    - One match → the tickets, with `resolved_opportunity_id` + `opportunity` (name/property/etc).
+    - Several   → `ambiguous: true` + `candidates` (caller picks an opportunity_id)."""
+    matches = await _resolve_opp_id_from_number(opp_number)
+    if not matches:
+        raise HTTPException(status_code=404, detail=f"No opportunity found with number {opp_number}.")
+    if len(matches) > 1:
+        return {"opportunity_number": opp_number, "ambiguous": True, "candidates": matches}
+    m = matches[0]
+    payload = await _opp_tickets_payload(m["opportunity_id"])
+    payload["opportunity_number"] = opp_number
+    payload["resolved_opportunity_id"] = m["opportunity_id"]
+    payload["opportunity"] = m
+    return payload
 
 
 async def _fetch_opp_invoices(opp_id: int) -> list[dict]:
