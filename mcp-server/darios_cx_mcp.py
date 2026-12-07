@@ -584,14 +584,34 @@ async def get_work_tickets(opportunity_id: int) -> dict:
 
 
 @mcp.tool()
-async def get_ticket_photos(work_ticket_id: int, images_only: bool = True) -> dict:
-    """Photos (and docs) crew attached to an Aspire work ticket in the field. Pass a
-    `work_ticket_id` from get_work_tickets. Returns `count` and `photos`, each with
-    attachment_id, file_name, is_image, type_name, date_uploaded, lat/lon (geotag if the
-    photo carried one), show_customer / expose_to_crew flags, and work_ticket_visit_id.
-    This is metadata only — to actually see an image, call view_ticket_photo with its
-    attachment_id. Set images_only=False to include non-image attachments (PDFs, docs).
-    These are the crew's Aspire-app photos (separate from portal-uploaded job photos)."""
+async def get_ticket_photos(
+    work_ticket_id: Optional[int] = None,
+    ticket_number: Optional[int] = None,
+    images_only: bool = True,
+) -> dict:
+    """Photos (and docs) crew attached to an Aspire work ticket in the field. Returns `count`
+    and `photos`, each with attachment_id, file_name, is_image, type_name, date_uploaded,
+    lat/lon (geotag if the photo carried one), show_customer / expose_to_crew flags, and
+    work_ticket_visit_id. Metadata only — to see an image, call view_ticket_photo with its
+    attachment_id. Set images_only=False to include non-image attachments (PDFs, docs). These
+    are the crew's Aspire-app photos (separate from portal-uploaded job photos).
+
+    Pass EXACTLY ONE of:
+      - ticket_number: the ticket number a user reads off Aspire or asks about (e.g. 21902).
+        This is the SAFE default when someone gives you a ticket number — it resolves the
+        number to the real internal id first, so you never fetch the wrong ticket's photos.
+        The reply echoes `resolved_work_ticket_id` and `opportunity_id`. If the number maps
+        to several tickets you get `ambiguous: true` + `candidates` (pick a work_ticket_id).
+      - work_ticket_id: Aspire's INTERNAL WorkTicketID (from get_work_tickets). Only use this
+        when you have the true internal id — a ticket NUMBER passed here can silently return a
+        different ticket's photos.
+    """
+    if (work_ticket_id is None) == (ticket_number is None):
+        return {"error": "Pass exactly one of ticket_number (what users see) or "
+                         "work_ticket_id (the internal id from get_work_tickets)."}
+    if ticket_number is not None:
+        return await _get(f"/aspire/ticket-by-number/{ticket_number}/photos",
+                          {"images_only": "true" if images_only else "false"})
     return await _get(f"/aspire/ticket/{work_ticket_id}/photos",
                       {"images_only": "true" if images_only else "false"})
 
