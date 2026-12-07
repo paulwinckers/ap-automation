@@ -1176,6 +1176,133 @@ async def job_margin_raise_po(opportunity_id: int, req: RaisePORequest):
     }
 
 
+# ── Portfolio margin-fade scan (P3 core): which jobs are losing margin? ───────
+
+@router.get("/margin-portfolio")
+async def margin_portfolio(
+    min_complete:   float = Query(10, description="ignore jobs below this %% complete — no meaningful actuals yet"),
+    fade_threshold: float = Query(5,  description="flag when actual GM%% is this many points below budget"),
+    min_risk_dollars: float = Query(500, description="also flag when the GM erosion is at least this many $, even under the point threshold"),
+    labour_overrun: float = Query(10, description="flag when actual labour hours exceed estimate by this %%"),
+    min_est_hours:  float = Query(40, description="only judge labour overrun when the estimate has at least this many hours (ignores placeholder estimates)"),
+    min_contract:   float = Query(0,  description="ignore jobs below this contract $ (0 = no floor)"),
+    limit:          int   = Query(100),
+):
+    """Scan every in-production construction job and rank them by MARGIN FADE — worst first.
+
+    One pass over the Aspire construction opportunities (budget GM%, actual GM%, labour
+    hours, % complete all come off the header), so it answers "which jobs are losing
+    margin and why?" across the whole book without opening each cockpit. Two header-level
+    fade signals (no per-job calls):
+      • actuals lagging — actual GM% below budget by >= fade_threshold (only once a job is
+        >= min_complete, so barely-started jobs with no actuals aren't flagged)
+      • labour over-running — actual labour hours above the estimate by >= labour_overrun %%
+
+    Returns every active job (ranked, each with a `fading` flag + `drivers`) plus a summary
+    of how many are fading and the total gross margin $ at risk. Drill into any one with
+    get_job_margin, and plan the recovery with plan_job_margin / raise_purchase_order.
+    (Committed-PO and board-schedule fade are a deeper per-job enrichment, not in this fast scan.)
+    """
+    try:
+        opps = await _aspire.get_construction_opportunities(year=date.today().year)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch construction opportunities: {e}")
+
+    web_base = (settings.ASPIRE_WEB_URL or "https://cloud.youraspire.com/app").rstrip("/")
+    jobs = []
+    for o in opps:
+        # Active in-production jobs only: Won, not yet complete (no CompleteDate and
+        # PercentComplete < 100%). Complete/Lost and finished jobs are excluded.
+        if (o.get("OpportunityStatusName") or "").lower() != "won":
+            continue
+        if (o.get("CompleteDate") or "").strip():
+            continue
+
+        pc       = _f(o.get("PercentComplete"))          # Aspire fraction 0..1
+        if pc is not None and pc >= 1.0:
+            continue
+        pc_pct   = round(pc * 100, 1) if pc is not None else None
+        contract = _f(o.get("WonDollars")) or _f(o.get("EstimatedDollars"))
+        if min_contract and (contract or 0) < min_contract:
+            continue
+        bgm      = _f(o.get("EstimatedGrossMarginPercent"))
+        agm      = _f(o.get("ActualGrossMarginPercent"))
+        est_h    = _f(o.get("EstimatedLaborHours"))
+        act_h    = _f(o.get("ActualLaborHours"))
+
+        drivers: list[str] = []
+
+        # 1) Actuals lagging budget (needs enough progress to be meaningful)
+        fade_points = fade_dollars = None
+        has_actuals = pc_pct is not None and pc_pct >= min_complete and agm is not None and agm != 0
+        if has_actuals and bgm is not None:
+            fade_points = round(bgm - agm, 1)
+            if contract:
+                fade_dollars = round((bgm - agm) / 100.0 * contract)
+        # Margin $ at risk = the erosion only (jobs beating budget don't count against us)
+        at_risk = fade_dollars if (fade_dollars is not None and fade_points is not None and fade_points > 0) else 0
+        # Flag on EITHER a meaningful point drop OR a material $ erosion (so a big job
+        # fading just under the point threshold still surfaces).
+        if fade_points is not None and fade_points > 0 and (fade_points >= fade_threshold or at_risk >= min_risk_dollars):
+            risk_txt = f", ~${at_risk:,.0f} at risk" if at_risk else ""
+            drivers.append(f"Actual GM {round(agm, 1)}% vs budget {round(bgm, 1)}% (-{fade_points:.0f} pts{risk_txt})")
+
+        # 2) Labour hours over-running the estimate (ignore placeholder estimates)
+        labour_overrun_pct = None
+        if est_h and est_h >= min_est_hours and act_h:
+            labour_overrun_pct = round((act_h - est_h) / est_h * 100)
+            if labour_overrun_pct >= labour_overrun:
+                drivers.append(f"Labour {round(act_h)}h actual vs {round(est_h)}h est (+{labour_overrun_pct:.0f}%)")
+
+        fading = len(drivers) > 0
+
+        jobs.append({
+            "opportunity_id":   o.get("OpportunityID"),
+            "name":             o.get("OpportunityName"),
+            "number":           o.get("OpportunityNumber"),
+            "property":         o.get("PropertyName"),
+            "status":           o.get("OpportunityStatusName"),
+            "percent_complete": pc_pct,
+            "contract":         contract,
+            "budget_gm_pct":    round(bgm, 1) if bgm is not None else None,
+            "actual_gm_pct":    round(agm, 1) if agm is not None else None,
+            "fade_points":      fade_points,
+            "margin_at_risk":   at_risk,
+            "labour":           {"estimated_hours": est_h, "actual_hours": act_h,
+                                 "overrun_pct": labour_overrun_pct},
+            "fading":           fading,
+            "drivers":          drivers,
+            "aspire_url":       f"{web_base}/opportunities/details/{o.get('OpportunityID')}" if o.get("OpportunityID") else None,
+        })
+
+    # Worst first — by GM $ at risk, then labour overrun (magnitude leads, so a big job
+    # eroding margin tops the list whether or not it tripped the point threshold).
+    jobs.sort(key=lambda j: (
+        j["margin_at_risk"] or 0,
+        j["labour"]["overrun_pct"] or 0,
+    ), reverse=True)
+
+    fading = [j for j in jobs if j["fading"]]
+    return {
+        "scanned": len(jobs),
+        "active_count": len(jobs),
+        "fading_count": len(fading),
+        "total_margin_at_risk": round(sum(j["margin_at_risk"] or 0 for j in fading)),
+        "thresholds": {"min_complete": min_complete, "fade_threshold": fade_threshold,
+                       "min_risk_dollars": min_risk_dollars, "labour_overrun": labour_overrun,
+                       "min_est_hours": min_est_hours, "min_contract": min_contract},
+        "jobs": jobs[:limit],
+        "assumptions": [
+            "In-production construction jobs only (Aspire status 'Won').",
+            "GROSS margin fade = budget GM%% − actual GM%%, from the Aspire opportunity header; "
+            "only counted once a job is past min_complete so new jobs aren't flagged on empty actuals.",
+            "Labour overrun = actual labour hours vs estimate, also from the header.",
+            "Margin $ at risk = fade points × contract, erosion only. For the full picture on one job "
+            "(committed POs, board schedule, what-if), use get_job_margin / plan_job_margin.",
+        ],
+    }
+
+
 # ── Pipeline (whole queue: schedule + crew + $ + billing) ─────────────────────
 
 _pipeline_inv_cache: dict[int, tuple[dict, float]] = {}

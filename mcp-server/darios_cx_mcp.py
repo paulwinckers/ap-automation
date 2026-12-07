@@ -332,6 +332,39 @@ async def raise_purchase_order(
 
 
 @mcp.tool()
+async def list_fading_jobs(
+    fade_threshold: float = 5,
+    min_risk_dollars: float = 500,
+    labour_overrun: float = 10,
+    min_complete: float = 10,
+    min_contract: float = 0,
+) -> dict:
+    """Portfolio margin-fade scan — which construction jobs are LOSING margin, worst first. Read-only.
+
+    Scans every in-production construction job (Aspire status Won, not yet complete) in one pass and
+    ranks them by gross-margin $ at risk. Use it to answer "which jobs are bleeding margin?", for a
+    PM's Monday review, or to find where to spend attention. Two header-level fade signals:
+      - actuals lagging: actual GM% below budget, flagged at >= fade_threshold points OR >= min_risk_dollars
+        of erosion (so a big job fading just under the point threshold still surfaces)
+      - labour over-running: actual labour hours above the estimate by >= labour_overrun %
+
+    Tunables (sensible defaults): fade_threshold (pts), min_risk_dollars ($), labour_overrun (%),
+    min_complete (ignore jobs below this % complete — no real actuals yet), min_contract ($ floor to
+    hide tiny quick-ticket jobs, 0 = off).
+
+    Returns every active job ranked worst-first, each with budget vs actual GM%, % complete, contract,
+    margin_at_risk, labour hours est/actual, a `fading` flag and human-readable `drivers`; plus a
+    summary (active_count, fading_count, total_margin_at_risk). For the full picture on any one job —
+    committed POs, board schedule, what-if, lock-in — follow up with get_job_margin / plan_job_margin /
+    raise_purchase_order on its opportunity_id."""
+    from urllib.parse import urlencode
+    qs = urlencode({"fade_threshold": fade_threshold, "min_risk_dollars": min_risk_dollars,
+                    "labour_overrun": labour_overrun, "min_complete": min_complete,
+                    "min_contract": min_contract})
+    return await _get(f"/construction/schedule/margin-portfolio?{qs}")
+
+
+@mcp.tool()
 async def get_month_financials(month: Optional[str] = None) -> dict:
     """All-divisions revenue for a month: expected (budgeted) vs earned-to-date, total AND
     by division (maintenance / construction / snow / irrigation). `month` = 'YYYY-MM'
