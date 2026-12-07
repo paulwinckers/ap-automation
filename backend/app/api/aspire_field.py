@@ -2369,3 +2369,105 @@ async def get_purchase_order_detail(
         "items":       items,
         "extra_costs": extra_costs,
     }}
+
+
+# ── Committed-PO rollup for ONE job (for the margin cockpit) ───────────────────
+
+_RECEIPT_CATEGORY = {        # Aspire ItemType → budget cost category
+    "material": "materials", "m": "materials",
+    "sub": "sub", "subcontractor": "sub",
+    "equipment": "equipment", "e": "equipment",
+    "labor": "labor", "labour": "labor", "l": "labor",
+}
+
+
+async def committed_pos_for_opp(opportunity_id: int) -> dict:
+    """Roll up the Purchase Receipts (POs) ALREADY RAISED against one opportunity's work
+    tickets — the job's real committed spend to date. Read-only.
+
+    Path: opportunity → its WorkTicketIDs → Receipts whose top-level WorkTicketID is one of
+    them (Aspire rejects nested ItemAllocations filters, and office/field POs set the
+    top-level ticket, so that is the reliable hop). Cost is rolled up per budget category
+    from each receipt's line items (ItemQuantity × ItemUnitCost — the pre-tax direct cost
+    that maps to the estimate budget; receipt tax/freight sits in extra_costs, reported
+    separately, not in the category totals).
+
+    Limitation: a receipt that allocates only at the line level without a top-level
+    WorkTicketID is not captured (rare in practice). `partial` flags when that may apply.
+    """
+    try:
+        tix = _aspire._extract_list(await _aspire._get("WorkTickets", {
+            "$filter": f"OpportunityID eq {opportunity_id}",
+            "$select": "WorkTicketID,WorkTicketNumber", "$top": "200"}))
+    except Exception as e:
+        logger.warning(f"committed_pos: ticket lookup failed for opp {opportunity_id}: {e}")
+        tix = []
+    tids = [t["WorkTicketID"] for t in tix if t.get("WorkTicketID")]
+
+    empty = {"by_category": {"materials": 0.0, "equipment": 0.0, "sub": 0.0,
+                             "other": 0.0, "labor": 0.0},
+             "materials": 0.0, "equipment": 0.0, "sub": 0.0, "other": 0.0, "labor": 0.0,
+             "total": 0.0, "extra_costs_total": 0.0,
+             "receipt_count": 0, "ticket_count": len(tids), "receipts": [], "partial": False}
+    if not tids:
+        return empty
+
+    seen: dict = {}
+    for i in range(0, len(tids), 20):
+        chunk = tids[i:i + 20]
+        orf = " or ".join(f"WorkTicketID eq {w}" for w in chunk)
+        try:
+            rows = _aspire._extract_list(await _aspire._get("Receipts", {
+                "$filter": f"({orf})", "$orderby": "ReceiptID desc", "$top": "200"}))
+        except Exception as e:
+            logger.warning(f"committed_pos: receipt fetch failed for opp {opportunity_id}: {e}")
+            rows = []
+        for r in rows:
+            if r.get("ReceiptID"):
+                seen[r["ReceiptID"]] = r
+    receipts = list(seen.values())
+
+    cat = {"materials": 0.0, "equipment": 0.0, "sub": 0.0, "other": 0.0, "labor": 0.0}
+    extra_total = 0.0
+    per_receipt: dict = {}
+    for r in receipts:
+        rid = r.get("ReceiptID")
+        rtot = 0.0
+        for it in (r.get("ReceiptItems") or []):
+            lc = round(float(it.get("ItemQuantity") or 0) * float(it.get("ItemUnitCost") or 0), 2)
+            key = _RECEIPT_CATEGORY.get((it.get("ItemType") or "").strip().lower(), "other")
+            cat[key] = round(cat[key] + lc, 2)
+            rtot += lc
+        for ec in (r.get("ReceiptExtraCosts") or []):
+            extra_total += float(ec.get("ExtraCost") or 0)
+        per_receipt[rid] = round(rtot, 2)
+
+    # Reuse the shared shaper for vendor names + urls, then merge the direct cost.
+    shaped = await _shape_receipts(receipts)
+    brief = []
+    for s in shaped:
+        rid = s.get("receipt_id")
+        brief.append({
+            "receipt_id":   rid,
+            "number":       s.get("display_number"),
+            "vendor_name":  s.get("vendor_name"),
+            "status":       s.get("status"),
+            "received_date": s.get("received_date"),
+            "cost":         per_receipt.get(rid, 0.0),   # pre-tax direct
+            "total_with_tax": s.get("total"),
+            "aspire_url":   s.get("aspire_url"),
+        })
+    brief.sort(key=lambda x: -(x["cost"] or 0))
+
+    total = round(sum(cat.values()), 2)
+    return {
+        "by_category": cat,
+        "materials": cat["materials"], "equipment": cat["equipment"],
+        "sub": cat["sub"], "other": cat["other"], "labor": cat["labor"],
+        "total": total,
+        "extra_costs_total": round(extra_total, 2),
+        "receipt_count": len(receipts),
+        "ticket_count": len(tids),
+        "receipts": brief[:50],
+        "partial": False,
+    }

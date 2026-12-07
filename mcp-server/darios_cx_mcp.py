@@ -215,8 +215,14 @@ async def get_job_margin(opportunity_id: int) -> dict:
         hours (from the construction board), the hours variance, committed labor cost,
         and the labor cost variance (positive = over-budget = margin erosion)
       - actual: Aspire job-to-date cost, earned revenue, gross margin %
+      - committed: Purchase Receipts (POs) ALREADY RAISED against this job's work tickets —
+        real spend to date by category (materials/equipment/sub/other), direct_total,
+        receipt_count, and the receipts themselves (vendor, number, cost). extra_costs_total
+        is receipt tax/freight (kept out of the category totals)
       - projection.schedule_adjusted_margin: budgeted margin moved by the cost of labor
         booked above/below the estimate — the mid-job margin if labor tracks the schedule
+      - projection.committed_adjusted_margin: labour at the scheduled cost + each non-labour
+        category at the higher of committed-so-far or budget (reflects POs already placed)
       - service_lines: per-service cost / price / margin %
       - assumptions: how the numbers are derived
 
@@ -246,8 +252,10 @@ async def plan_job_margin(
 
     This is the planning layer on top of get_job_margin. The PM describes the plan; you pass it in:
       - materials: list of planned purchases, each a dict {description, vendor, qty, unit_cost}
-        (or {description, vendor, amount} for a lump sum). Total + a per-vendor breakdown come back,
-        so "where am I buying this and what does it do to the margin" is explicit.
+        (or {description, vendor, amount} for a lump sum). These are ADDITIONAL buys layered on top
+        of POs already raised — the response's committed block + plan.materials.committed/
+        planned_additional/remaining_budget show committed-so-far vs what's left of the material
+        budget, and a per-vendor breakdown shows where the spend goes.
       - labour (any one): labor_hours (direct), OR labor_days + labor_crew (+ hours_per_day, default
         the board's day length) to model "run N crew for D days". If you give neither, it uses the
         job's current board schedule, else the estimate.
@@ -255,11 +263,13 @@ async def plan_job_margin(
         back to the estimate budget, so a partial plan (e.g. just materials) still projects a full margin.
       - notes: free-text scenario label to echo back.
 
-    Returns budget (estimate) vs plan (your decisions) vs projected GROSS margin $ and %, projected
-    net profit, and vs_budget deltas (margin, material, labour). Use it to answer "if I buy soil from
-    Amrize at $38×40 and run 3 crew for 5 days, where does the margin go?" Render the before/after as a
-    waterfall or a budget-vs-plan comparison. Get opportunity_id from list_estimates / search / the
-    construction tools; get live committed POs from list_purchase_orders / get_purchase_order.
+    Returns budget (estimate) vs committed (raised POs) vs plan (your decisions) vs projected GROSS
+    margin $ and %, projected net profit, and vs_budget deltas (margin, material, labour). Projected
+    materials = committed + your planned additions; equipment/sub/other use your override if given,
+    else the higher of committed-so-far or budget. Use it to answer "I've already committed $18k of
+    materials — if I buy $5k more from Amrize and run 3 crew for 5 days, where does the margin go?"
+    Render the before/after as a waterfall or a budget-vs-plan comparison. Get opportunity_id from
+    list_estimates / search / the construction tools; drill into the raised POs with get_purchase_order.
     """
     body: dict = {"materials": materials or []}
     for k, v in (

@@ -654,6 +654,7 @@ async def job_margin(opportunity_id: int):
     material purchasing decisions ("plan out POs") are a planned Phase-2 what-if.
     """
     from app.api.estimates import _fetch_header, _shape_header, _fetch_lines
+    from app.api.aspire_field import committed_pos_for_opp
 
     o = await _fetch_header(opportunity_id)
     if not o:
@@ -692,16 +693,48 @@ async def job_margin(opportunity_id: int):
         if (sched_adj_margin is not None and contract) else None
     )
 
+    # Committed POs already raised against this job's work tickets (real spend to date).
+    try:
+        committed = await committed_pos_for_opp(opportunity_id)
+    except Exception as e:
+        logger.warning(f"job_margin: committed-PO rollup failed for opp {opportunity_id}: {e}")
+        committed = None
+
+    def _z(x) -> float:
+        return float(x) if x else 0.0
+
     # DIRECT cost categories only — these sum to EstimatedTotalCost and drive GROSS
     # margin. Overhead is a SEPARATE layer below gross margin (gross margin − overhead
     # = net profit), so it is kept out of this list to avoid double-counting.
+    # committed_cost per row: scheduled labour for Labor; raised-PO spend for the rest.
     direct_categories = [
-        {"category": "Labor",         "budget_cost": est.get("labor_cost"), "budget_hours": est_hours},
-        {"category": "Materials",     "budget_cost": est.get("material_cost")},
-        {"category": "Equipment",     "budget_cost": est.get("equipment_cost")},
-        {"category": "Subcontractor", "budget_cost": est.get("sub_cost")},
-        {"category": "Other",         "budget_cost": est.get("other_cost")},
+        {"category": "Labor",         "budget_cost": est.get("labor_cost"), "budget_hours": est_hours,
+         "committed_cost": committed_labor},
+        {"category": "Materials",     "budget_cost": est.get("material_cost"),
+         "committed_cost": committed["materials"] if committed else None},
+        {"category": "Equipment",     "budget_cost": est.get("equipment_cost"),
+         "committed_cost": committed["equipment"] if committed else None},
+        {"category": "Subcontractor", "budget_cost": est.get("sub_cost"),
+         "committed_cost": committed["sub"] if committed else None},
+        {"category": "Other",         "budget_cost": est.get("other_cost"),
+         "committed_cost": round(committed["other"] + committed["labor"], 2) if committed else None},
     ]
+
+    # Committed-adjusted projection: labour at the scheduled cost, and each non-labour
+    # direct category at the HIGHER of committed-so-far or budget (an honest floor — you
+    # have at least committed this much, and the budget may still be spent on top).
+    committed_adj_margin = committed_adj_pct = None
+    if committed is not None and contract is not None:
+        proj_labor = committed_labor if committed_labor is not None else _z(est_labor)
+        proj_cost = (
+            _z(proj_labor)
+            + max(committed["materials"], _z(est.get("material_cost")))
+            + max(committed["equipment"], _z(est.get("equipment_cost")))
+            + max(committed["sub"], _z(est.get("sub_cost")))
+            + max(committed["other"] + committed["labor"], _z(est.get("other_cost")))
+        )
+        committed_adj_margin = round(contract - proj_cost, 2)
+        committed_adj_pct = round(100 * committed_adj_margin / contract, 1) if contract else None
 
     try:
         lines = await _fetch_lines(opportunity_id)
@@ -741,9 +774,24 @@ async def job_margin(opportunity_id: int):
             "earned_revenue": act.get("revenue"),
             "gross_margin_pct": act.get("gross_margin_pct"),
         },
+        "committed": ({
+            "by_category": committed["by_category"],
+            "materials": committed["materials"],
+            "equipment": committed["equipment"],
+            "sub": committed["sub"],
+            "other": committed["other"],
+            "labor": committed["labor"],
+            "direct_total": committed["total"],
+            "extra_costs_total": committed["extra_costs_total"],
+            "receipt_count": committed["receipt_count"],
+            "ticket_count": committed["ticket_count"],
+            "receipts": committed["receipts"],
+        } if committed is not None else None),
         "projection": {
             "schedule_adjusted_margin": sched_adj_margin,
             "schedule_adjusted_pct": sched_adj_pct,
+            "committed_adjusted_margin": committed_adj_margin,
+            "committed_adjusted_pct": committed_adj_pct,
         },
         "service_lines": lines,
         "assumptions": [
@@ -752,8 +800,11 @@ async def job_margin(opportunity_id: int):
             "Labour rate is derived from the estimate (EstimatedLaborCost / EstimatedLaborHours).",
             "Schedule-adjusted margin moves the budgeted GROSS margin by the cost of labour "
             "hours booked on the board above/below the estimate; other direct costs stay at budget.",
-            "Actuals are Aspire job-to-date totals and grow as costs post. Committed PO / "
-            "material-purchasing planning is a planned Phase-2 what-if, not in this read.",
+            "Committed = Purchase Receipts (POs) already raised against this job's work tickets, "
+            "by category (pre-tax line cost; receipt tax/freight is in extra_costs_total). "
+            "Committed-adjusted margin = labour at the scheduled cost + each non-labour category at "
+            "the higher of committed-so-far or budget.",
+            "Actuals are Aspire job-to-date totals and grow as costs post.",
         ],
         "aspire_url": h.get("aspire_url"),
     }
@@ -795,6 +846,7 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
     (e.g. just materials) still projects a full margin.
     """
     from app.api.estimates import _fetch_header, _shape_header
+    from app.api.aspire_field import committed_pos_for_opp
 
     o = await _fetch_header(opportunity_id)
     if not o:
@@ -806,6 +858,13 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
     est_hours = est.get("labor_hours")
     est_labor = est.get("labor_cost")
     implied_rate = round(est_labor / est_hours, 2) if (est_labor and est_hours) else None
+
+    # Committed POs already raised against this job (real spend the plan layers on top of).
+    try:
+        committed = await committed_pos_for_opp(opportunity_id)
+    except Exception as e:
+        logger.warning(f"job_margin_plan: committed-PO rollup failed for opp {opportunity_id}: {e}")
+        committed = None
 
     # ── Labour: scenario hours > crew×days > current schedule > estimate ──────
     hpd = plan.hours_per_day or DEFAULT_HOURS_PER_DAY
@@ -821,7 +880,15 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
             planned_hours, labor_source = (est_hours or 0.0), "estimate"
     planned_labor_cost = round(planned_hours * implied_rate, 2) if implied_rate else None
 
-    # ── Materials: planned lines, grouped by vendor ──────────────────────────
+    def _z(x) -> float:
+        return float(x) if x else 0.0
+
+    committed_material  = _z(committed["materials"]) if committed else 0.0
+    committed_equipment = _z(committed["equipment"]) if committed else 0.0
+    committed_sub       = _z(committed["sub"]) if committed else 0.0
+    committed_other     = round(_z(committed["other"]) + _z(committed["labor"]), 2) if committed else 0.0
+
+    # ── Materials: planned lines are ADDITIONAL purchases on top of what's committed ──
     mat_lines, by_vendor, mat_total = [], {}, 0.0
     for m in plan.materials:
         amt = m.amount if m.amount is not None else ((m.qty or 0) * (m.unit_cost or 0))
@@ -834,17 +901,24 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
         bv["cost"] = round(bv["cost"] + amt, 2)
         bv["items"] += 1
     has_materials = len(plan.materials) > 0
-    planned_material_cost = round(mat_total, 2) if has_materials else est.get("material_cost")
+    planned_additional_material = round(mat_total, 2)
+    budget_material = _z(est.get("material_cost"))
+    if committed_material > 0 or has_materials:
+        projected_material = round(committed_material + planned_additional_material, 2)
+        material_basis = "committed_plus_plan"
+    else:
+        projected_material = est.get("material_cost")
+        material_basis = "budget"
+    remaining_material_budget = round(budget_material - committed_material, 2)
 
-    planned_equipment = plan.equipment_cost if plan.equipment_cost is not None else est.get("equipment_cost")
-    planned_sub       = plan.sub_cost       if plan.sub_cost       is not None else est.get("sub_cost")
-    planned_other     = plan.other_cost     if plan.other_cost     is not None else est.get("other_cost")
-
-    def _z(x) -> float:
-        return float(x) if x else 0.0
+    # Equipment/sub/other: an explicit override sets the total; otherwise the higher of
+    # committed-so-far or budget (an honest floor when POs are already out against them).
+    planned_equipment = plan.equipment_cost if plan.equipment_cost is not None else max(committed_equipment, _z(est.get("equipment_cost")))
+    planned_sub       = plan.sub_cost       if plan.sub_cost       is not None else max(committed_sub,       _z(est.get("sub_cost")))
+    planned_other     = plan.other_cost     if plan.other_cost     is not None else max(committed_other,     _z(est.get("other_cost")))
 
     projected_direct = round(
-        _z(planned_labor_cost) + _z(planned_material_cost)
+        _z(planned_labor_cost) + _z(projected_material)
         + _z(planned_equipment) + _z(planned_sub) + _z(planned_other), 2)
     projected_gm = round(contract - projected_direct, 2) if contract is not None else None
     projected_gm_pct = round(100 * projected_gm / contract, 1) if (projected_gm is not None and contract) else None
@@ -854,9 +928,7 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
     budget_gm = est.get("gross_margin")
     budget_gm_pct = est.get("gross_margin_pct")
     margin_delta = round(projected_gm - budget_gm, 2) if (projected_gm is not None and budget_gm is not None) else None
-    material_delta = (
-        round(_z(planned_material_cost) - _z(est.get("material_cost")), 2) if has_materials else None
-    )
+    material_delta = round(_z(projected_material) - budget_material, 2)
     labor_delta = (
         round(_z(planned_labor_cost) - _z(est_labor), 2)
         if (planned_labor_cost is not None and est_labor is not None) else None
@@ -888,7 +960,12 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
                 "cost": planned_labor_cost,
             },
             "materials": {
-                "total": planned_material_cost,
+                "total": projected_material,              # committed + planned additions
+                "basis": material_basis,
+                "committed": round(committed_material, 2),
+                "planned_additional": planned_additional_material,
+                "budget": est.get("material_cost"),
+                "remaining_budget": remaining_material_budget,   # budget − committed (neg = already over)
                 "from_plan": has_materials,
                 "by_vendor": sorted(by_vendor.values(), key=lambda x: -x["cost"]),
                 "lines": mat_lines,
@@ -901,6 +978,19 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
             "projected_gross_margin_pct": projected_gm_pct,
             "projected_net_profit": projected_net,
         },
+        "committed": ({
+            "by_category": committed["by_category"],
+            "materials": committed["materials"],
+            "equipment": committed["equipment"],
+            "sub": committed["sub"],
+            "other": committed["other"],
+            "labor": committed["labor"],
+            "direct_total": committed["total"],
+            "extra_costs_total": committed["extra_costs_total"],
+            "receipt_count": committed["receipt_count"],
+            "ticket_count": committed["ticket_count"],
+            "receipts": committed["receipts"],
+        } if committed is not None else None),
         "vs_budget": {
             "margin_delta": margin_delta,
             "margin_pct_delta": round(projected_gm_pct - budget_gm_pct, 1) if (projected_gm_pct is not None and budget_gm_pct is not None) else None,
@@ -913,7 +1003,11 @@ async def job_margin_plan(opportunity_id: int, plan: JobMarginPlan):
             "GROSS margin = revenue − direct cost (labour/materials/equipment/sub/other); overhead is below it.",
             "Labour cost = planned hours × rate derived from the estimate (EstLaborCost / EstLaborHours). "
             "Hours come from the scenario, else the current board schedule, else the estimate.",
-            "Any category not in the plan uses the estimate budget, so a partial plan still projects a full margin.",
+            "Committed = Purchase Receipts already raised against this job's work tickets (pre-tax). "
+            "Projected materials = committed + your planned additions; remaining_budget = estimate "
+            "material budget − committed (negative means materials are already over budget).",
+            "Equipment/sub/other use your override if given, else the higher of committed-so-far or "
+            "budget. Any category with no commitment and no override stays at the estimate budget.",
         ],
         "aspire_url": h.get("aspire_url"),
     }
