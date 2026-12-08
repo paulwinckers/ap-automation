@@ -983,6 +983,129 @@ async def my_worklist(user: dict = Depends(current_actor), db: Database = Depend
             "waiting": waiting, "feed_unread": feed_unread, "items": items}
 
 
+@router.get("/worklist/all", dependencies=[Depends(require_access)])
+async def all_worklist(assignee_user_id: Optional[int] = None, source: Optional[str] = None,
+                       bucket: Optional[str] = None, db: Database = Depends(get_db)):
+    """GLOBAL oversight worklist — every open item across all four sources AND all people, NOT
+    scoped to the caller (that's /worklist/mine). The management 'who owes what' board:
+      sales_task / sales_followup  — all open sales tasks + pending follow-ups
+      cx_comms                     — all due client-comms, with their role owner
+      prep                         — all open prep-checklist items, with their assignee
+    Each item carries who / who_user_id (owner) + a resolved customer_name / job label so the UI
+    can group by person. Optional filters: assignee_user_id, source, bucket. Returns per-bucket,
+    per-source and per-assignee summary counts for the dashboard header."""
+    today = datetime.now(timezone.utc).date().isoformat()
+
+    # 1) Sales tasks + pending followups — no person filter → everything
+    items = await _collect_due(db)
+    for it in items:
+        it["source"] = "sales_task" if it["kind"] == "task" else "sales_followup"
+
+    # 2) CX client-comms — every due action, tagged with its role owner
+    try:
+        from app.api.cx import enriched_due_actions
+        from app.api.cx import _db as _cx_db
+        cx_actions = await enriched_due_actions(await _cx_db())
+    except Exception as e:
+        logger.warning(f"worklist/all: CX actions unavailable: {e}")
+        cx_actions = []
+    for a in cx_actions:
+        owner_name = a.get("owner_name")
+        items.append({
+            "kind": "cx", "source": "cx_comms",
+            "id": f"{a.get('opportunity_id')}:{a.get('action_key')}",
+            "opportunity_id": a.get("opportunity_id"), "action_key": a.get("action_key"),
+            "template_key": a.get("template_key"), "title": a.get("label"),
+            "job": a.get("property_name") or a.get("opportunity_name"),
+            "customer_key": None, "due_date": None, "severity": a.get("severity"),
+            "bucket": _SEV_BUCKET.get(a.get("severity"), "week"),
+            "who": owner_name, "who_user_id": None, "owner_email": a.get("owner_email"),
+            "last_sent": a.get("last_sent"),
+            "unassigned": not (a.get("owner_email") or owner_name)})
+
+    # 3) Prep checklist — every open item, with its assignee
+    try:
+        from app.api.construction_plan import PREP_ITEMS
+        prep_label = {it["key"]: it["label"] for it in PREP_ITEMS}
+        prep_rows = await db._q(
+            "SELECT opportunity_id, item_key, checked, status, due_date, assignee_user_id, assignee "
+            "FROM job_prep_checklist", [])
+    except Exception as e:
+        logger.warning(f"worklist/all: prep items unavailable: {e}")
+        prep_rows, prep_label = [], {}
+    open_prep = []
+    for r in prep_rows:
+        status = (r.get("status") or "").lower()
+        if not status and r.get("checked"):
+            status = "complete"
+        if status in ("complete", "uploaded", "na"):
+            continue
+        open_prep.append(r)
+    name_by_opp: dict = {}
+    opp_ids = list({r["opportunity_id"] for r in open_prep})
+    for i in range(0, len(opp_ids), 90):
+        chunk = opp_ids[i:i + 90]
+        ph = ",".join("?" for _ in chunk)
+        try:
+            for jr in await db._q(f"SELECT opportunity_id, payload FROM spine_jobs WHERE opportunity_id IN ({ph})", chunk):
+                try:
+                    p = json.loads(jr.get("payload") or "{}")
+                    name_by_opp[jr["opportunity_id"]] = p.get("property_name") or p.get("opportunity_name")
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    for r in open_prep:
+        opp = r["opportunity_id"]
+        items.append({
+            "kind": "prep", "source": "prep",
+            "id": f"{opp}:{r['item_key']}", "opportunity_id": opp, "item_key": r["item_key"],
+            "title": prep_label.get(r["item_key"], r["item_key"]),
+            "job": name_by_opp.get(opp) or f"Job #{opp}",
+            "customer_key": None, "due_date": r.get("due_date"),
+            "bucket": _due_bucket(r.get("due_date"), today),
+            "who": r.get("assignee"), "who_user_id": r.get("assignee_user_id")})
+
+    # Resolve customer names (tasks/followups carry customer_key) from the spine cache
+    ckeys = list({it["customer_key"] for it in items if it.get("customer_key")})
+    name_by_key: dict = {}
+    for i in range(0, len(ckeys), 90):
+        chunk = ckeys[i:i + 90]
+        ph = ",".join("?" for _ in chunk)
+        try:
+            for cr in await db._q(f"SELECT customer_key, name FROM spine_customers WHERE customer_key IN ({ph})", chunk):
+                name_by_key[cr["customer_key"]] = cr.get("name")
+        except Exception:
+            pass
+    for it in items:
+        if it.get("customer_key"):
+            it["customer_name"] = name_by_key.get(it["customer_key"])
+
+    # Filters
+    if source:
+        items = [it for it in items if it.get("source") == source]
+    if bucket:
+        items = [it for it in items if it.get("bucket") == bucket]
+    if assignee_user_id is not None:
+        items = [it for it in items if it.get("who_user_id") == assignee_user_id]
+
+    items.sort(key=lambda x: (_BUCKET_ORDER.get(x.get("bucket"), 9), x.get("due_date") or "9999-99-99"))
+
+    by_bucket: dict = {}
+    by_source: dict = {}
+    by_assignee: dict = {}
+    for it in items:
+        by_bucket[it["bucket"]] = by_bucket.get(it["bucket"], 0) + 1
+        by_source[it["source"]] = by_source.get(it["source"], 0) + 1
+        who = it.get("who") or "Unassigned"
+        akey = str(it.get("who_user_id")) if it.get("who_user_id") else f"name:{who}"
+        by_assignee.setdefault(akey, {"name": who, "user_id": it.get("who_user_id"), "count": 0})
+        by_assignee[akey]["count"] += 1
+    return {"count": len(items), "counts": by_bucket, "sources": by_source,
+            "assignees": sorted(by_assignee.values(), key=lambda a: (-a["count"], a["name"] or "")),
+            "items": items}
+
+
 # ── Lanes (Day-to-day / Workflows / Projects) and "waiting on" ────────────────────
 
 async def _project_opp_ids(db: Database) -> set:

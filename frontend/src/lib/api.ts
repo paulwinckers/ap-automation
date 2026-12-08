@@ -959,6 +959,25 @@ export async function listMyWorklist(): Promise<{
   return request('GET', '/sales/worklist/mine');
 }
 
+// Global oversight worklist: every open item across all 4 sources AND all people (not scoped to me).
+export interface AllWorklistItem extends Omit<WorklistItem, 'lane'> {
+  who_user_id?: number | null;
+  customer_name?: string | null;
+  owner_email?: string | null;
+}
+export interface AssigneeTally { name: string; user_id: number | null; count: number; }
+export async function listAllWorklist(params?: { assignee_user_id?: number; source?: string; bucket?: string }): Promise<{
+  count: number; counts: Record<string, number>; sources: Record<string, number>;
+  assignees: AssigneeTally[]; items: AllWorklistItem[];
+}> {
+  const q = new URLSearchParams();
+  if (params?.assignee_user_id != null) q.set('assignee_user_id', String(params.assignee_user_id));
+  if (params?.source) q.set('source', params.source);
+  if (params?.bucket) q.set('bucket', params.bucket);
+  const qs = q.toString();
+  return request('GET', `/sales/worklist/all${qs ? '?' + qs : ''}`);
+}
+
 // "Waiting on": a portal person gets a linked task; anyone else is text + a date to chase.
 export async function addWaitingOn(taskId: number, payload: {
   title?: string; assignee_user_id?: number; due_date?: string;

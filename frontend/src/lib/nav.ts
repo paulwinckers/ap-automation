@@ -38,6 +38,7 @@ export const OFFICE_SECTIONS: OfficeSection[] = [
     items: [
       { path: '/home',    icon: '🏠', label: 'Home',            sub: 'Your day at a glance' },
       { path: '/my-work', icon: '🎯', label: 'My Action Items', sub: 'Tasks, follow-ups & client emails due' },
+      { path: '/all-tasks', icon: '👥', label: 'All Tasks',    sub: "Everyone's open tasks, follow-ups & actions — by person" },
       { path: '/training', icon: '🎓', label: 'Training',      sub: 'Courses with videos & quick checks' },
     ],
   },

@@ -68,6 +68,7 @@ const IssuesDashboard        = lazy(() => import('./pages/IssuesDashboard'));
 const EmergencyReset         = lazy(() => import('./pages/EmergencyReset'));
 const InvoiceSummaryReport   = lazy(() => import('./pages/InvoiceSummaryReport'));
 const MyWork                 = lazy(() => import('./pages/MyWork'));
+const AllWork                = lazy(() => import('./pages/AllWork'));
 const FieldHome              = lazy(() => import('./pages/FieldHome'));
 const OfficeHome             = lazy(() => import('./pages/OfficeHome'));
 const Account                = lazy(() => import('./pages/Account'));
@@ -200,6 +201,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 
         {/* Personal worklist */}
         <Route path="/my-work" element={<RequireAuth><Office><MyWork /></Office></RequireAuth>} />
+        <Route path="/all-tasks" element={<RequireAuth><Office><AllWork /></Office></RequireAuth>} />
 
         {/* Dashboards */}
         <Route path="/dashboards"              element={<RequireAuth><Office><DashboardsIndex /></Office></RequireAuth>} />
