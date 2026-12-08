@@ -247,7 +247,8 @@ async def get_customer(customer_key: str, db: Database = Depends(get_db)):
     if not cust:
         raise HTTPException(status_code=404, detail="Customer not found in the spine cache")
     opps = await _spine_jobs_for(db, customer_key)                 # cached jobs, Aspire-opp shape
-    jobs, timeline, comms_total = await _portal_activity_and_jobs(opps, db)  # roll activity up by customer
+    jobs, timeline, comms_total, sales_counts = await _portal_activity_and_jobs(
+        opps, db, customer_key=customer_key)                       # roll activity up by customer
     prop_names = {p["property_id"]: p.get("name")
                   for p in await db._q("SELECT property_id, name FROM spine_properties", [])}
     pids = sorted({j.get("property_id") for j in jobs if j.get("property_id")})
@@ -257,7 +258,8 @@ async def get_customer(customer_key: str, db: Database = Depends(get_db)):
         "properties": properties,
         "jobs": jobs,
         "activity_timeline": timeline,
-        "counts": {"jobs": len(jobs), "properties": len(properties), "comms": comms_total},
+        "counts": {"jobs": len(jobs), "properties": len(properties), "comms": comms_total,
+                   "activities": sales_counts["activities"], "open_tasks": sales_counts["open_tasks"]},
         "source": "spine-cache",
     }
 

@@ -603,10 +603,15 @@ async def _spine_jobs_for(db: Database, customer_key: str) -> list[dict]:
     return out
 
 
-async def _portal_activity_and_jobs(opps: list[dict], db: Database) -> tuple[list[dict], list[dict], int]:
+async def _portal_activity_and_jobs(
+    opps: list[dict], db: Database, customer_key: str | None = None,
+) -> tuple[list[dict], list[dict], int, dict]:
     """Join the portal's D1 activity (comms, stage/lead, prep, schedule, PHA) onto the
-    given Aspire opportunities by OpportunityID. Returns (jobs, timeline, comms_total).
-    Reads whole small tables and filters in memory (D1 caps a query at 100 bound params)."""
+    given Aspire opportunities by OpportunityID, and — when `customer_key` is given — the
+    customer-keyed sales activity (notes/calls/meetings/emails/site-visits + tasks) so the
+    activity timeline is the customer's whole story, not just the construction comms.
+    Returns (jobs, timeline, comms_total, sales_counts). Reads whole small tables and filters
+    in memory (D1 caps a query at 100 bound params)."""
     opp_ids = {o.get("OpportunityID") for o in opps if o.get("OpportunityID") is not None}
     comms: dict[int, list] = defaultdict(list)
     planning: dict[int, dict] = {}
@@ -720,9 +725,57 @@ async def _portal_activity_and_jobs(opps: list[dict], db: Database) -> tuple[lis
             timeline.append({"when": ph["date"], "type": "pha",
                              "summary": f"PHA {ph.get('status') or ''}{(' ' + ph['number']) if ph.get('number') else ''} — {label}".strip(),
                              "opportunity_id": oid})
+    # ── Sales activity + tasks (customer-keyed) merged into the same story ──
+    sales_counts = {"activities": 0, "open_tasks": 0}
+    if customer_key:
+        _ACT_LABEL = {"note": "Note", "call": "Call", "meeting": "Meeting",
+                      "email": "Email", "site_visit": "Site visit"}
+        try:
+            acts = await db._q(
+                "SELECT id, opportunity_id, type, subject, body, direction, occurred_at, "
+                "created_at, created_by FROM sales_activities WHERE customer_key = ?",
+                [customer_key])
+            sales_counts["activities"] = len(acts)
+            for a in acts:
+                when = (a.get("occurred_at") or a.get("created_at") or "")[:10]
+                if not when:
+                    continue
+                t = (a.get("type") or "note")
+                lbl = _ACT_LABEL.get(t, "Note")
+                if t == "email":
+                    d = a.get("direction")
+                    lbl = "Email received" if d == "in" else "Email sent" if d == "out" else "Email"
+                detail = (a.get("subject") or (a.get("body") or "").strip().replace("\n", " ")[:80]
+                          or lbl)
+                summary = f"{lbl}: {detail}" if detail != lbl else lbl
+                if a.get("created_by"):
+                    summary += f" (by {a['created_by']})"
+                timeline.append({"when": when, "type": f"sales_{t}", "summary": summary,
+                                 "activity_id": a.get("id"), "opportunity_id": a.get("opportunity_id")})
+        except Exception:
+            pass
+        try:
+            tasks = await db._q(
+                "SELECT id, title, status, created_at, done_at, assignee FROM sales_tasks "
+                "WHERE customer_key = ?", [customer_key])
+            sales_counts["open_tasks"] = sum(1 for tk in tasks if (tk.get("status") or "open") == "open")
+            for tk in tasks:
+                title = tk.get("title") or "task"
+                ca = (tk.get("created_at") or "")[:10]
+                if ca:
+                    s = f"Task created: {title}"
+                    if tk.get("assignee"):
+                        s += f" → {tk['assignee']}"
+                    timeline.append({"when": ca, "type": "task", "summary": s, "task_id": tk.get("id")})
+                if (tk.get("status") or "") == "done" and tk.get("done_at"):
+                    timeline.append({"when": (tk["done_at"] or "")[:10], "type": "task",
+                                     "summary": f"Task completed: {title}", "task_id": tk.get("id")})
+        except Exception:
+            pass
+
     timeline = [t for t in timeline if t.get("when")]
     timeline.sort(key=lambda t: t["when"], reverse=True)
-    return jobs, timeline, sum(len(v) for v in comms.values())
+    return jobs, timeline, sum(len(v) for v in comms.values()), sales_counts
 
 
 @router.get("/{company_id}/360", dependencies=[Depends(require_access)])
@@ -765,13 +818,16 @@ async def customer_360(company_id: int, db: Database = Depends(get_db)):
         if pid and pid not in properties:
             properties[pid] = {"property_id": pid, "name": o.get("PropertyName")}
     contacts = await _fetch_property_contacts(sorted(properties.keys()))
-    jobs, timeline, comms_total = await _portal_activity_and_jobs(opps, db)
+    jobs, timeline, comms_total, sales_counts = await _portal_activity_and_jobs(
+        opps, db, customer_key=f"company:{company_id}")
     return {
         "customer": {"kind": "company", "company_id": company_id, "name": company_name,
                      "contacts": contacts, "jobs_source": "spine-cache" if from_cache else "aspire-live",
                      "properties": sorted(properties.values(), key=lambda p: (p.get("name") or "").lower())},
         "jobs": jobs, "activity_timeline": timeline,
-        "counts": {"jobs": len(jobs), "properties": len(properties), "contacts": len(contacts), "comms": comms_total},
+        "counts": {"jobs": len(jobs), "properties": len(properties), "contacts": len(contacts),
+                   "comms": comms_total, "activities": sales_counts["activities"],
+                   "open_tasks": sales_counts["open_tasks"]},
     }
 
 
@@ -799,13 +855,16 @@ async def customer_360_contact(contact_id: int, db: Database = Depends(get_db)):
     for pc in await _fetch_property_contacts(sorted(properties.keys())):
         if pc.get("contact_id") != contact_id:
             contacts.append(pc)
-    jobs, timeline, comms_total = await _portal_activity_and_jobs(opps, db)
+    jobs, timeline, comms_total, sales_counts = await _portal_activity_and_jobs(
+        opps, db, customer_key=f"contact:{contact_id}")
     return {
         "customer": {"kind": "contact", "contact_id": contact_id, "name": name,
                      "contacts": contacts, "jobs_source": "spine-cache" if from_cache else "aspire-live",
                      "properties": sorted(properties.values(), key=lambda p: (p.get("name") or "").lower())},
         "jobs": jobs, "activity_timeline": timeline,
-        "counts": {"jobs": len(jobs), "properties": len(properties), "contacts": len(contacts), "comms": comms_total},
+        "counts": {"jobs": len(jobs), "properties": len(properties), "contacts": len(contacts),
+                   "comms": comms_total, "activities": sales_counts["activities"],
+                   "open_tasks": sales_counts["open_tasks"]},
     }
 
 

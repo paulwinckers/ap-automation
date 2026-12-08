@@ -112,7 +112,11 @@ function JobCard({ j, onBudget }: { j: C360Job; onBudget?: (j: C360Job) => void 
   );
 }
 
-const TL_ICON: Record<string, string> = { comms: '✉️', schedule: '📅', pha: '🦺' };
+const TL_ICON: Record<string, string> = {
+  comms: '✉️', schedule: '📅', pha: '🦺',
+  sales_note: '📝', sales_call: '📞', sales_meeting: '🤝', sales_email: '✉️',
+  sales_site_visit: '📍', task: '✅',
+};
 
 // Colour + label per activity type, so the timeline reads at a glance.
 const TYPE_STYLE: Record<string, { bg: string; fg: string; label: string }> = {
@@ -515,7 +519,7 @@ export default function Customer360Page() {
               {/* Activity timeline */}
               <div style={{ width: 320, flexShrink: 0, background: '#fff', border: '1px solid #e5e7eb', borderRadius: 14, padding: 14, position: 'sticky', top: 12 }}>
                 <div style={{ fontWeight: 800, fontSize: 14, color: '#0f172a', marginBottom: 10 }}>Activity timeline</div>
-                {data.activity_timeline.length === 0 && <div style={{ color: '#9ca3af', fontSize: 13 }}>No portal activity recorded yet. As comms, schedules and PHAs are created, they appear here.</div>}
+                {data.activity_timeline.length === 0 && <div style={{ color: '#9ca3af', fontSize: 13 }}>No portal activity recorded yet. As notes, tasks, comms, schedules and PHAs are added, they appear here.</div>}
                 {data.activity_timeline.map((t, i) => (
                   <div key={i} style={{ display: 'flex', gap: 8, padding: '7px 0', borderTop: i ? '1px solid #f1f5f9' : 'none' }}>
                     <span style={{ fontSize: 14 }}>{TL_ICON[t.type] || '•'}</span>
