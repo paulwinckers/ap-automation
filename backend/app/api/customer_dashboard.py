@@ -103,6 +103,31 @@ async def _fetch_customer_opps(company_id: int) -> list[dict]:
     return rows
 
 
+async def _fetch_opps_by_property_name(name: str) -> list[dict]:
+    """Opportunities whose PROPERTY name exactly matches `name`, regardless of which company is
+    billed. Catches jobs at a customer's own property that bill through a management company —
+    e.g. the strata 'Iron Horse Estates' whose work bills to 'Lifestyles Strata Management', so
+    a company-360 keyed on BillingCompanyID alone would show zero jobs. Exact match (not
+    contains/startswith) so we never pull unrelated properties. Same shape as _fetch_customer_opps."""
+    if not name:
+        return []
+    esc = name.replace("'", "''")
+    try:
+        return _aspire._extract_list(await _aspire._get("Opportunities", {
+            "$filter": f"PropertyName eq '{esc}'",
+            "$select": (
+                "OpportunityID,OpportunityName,OpportunityNumber,BillingCompanyName,"
+                "DivisionName,PropertyID,PropertyName,OpportunityType,SalesTypeName,"
+                "OpportunityStatusName,StartDate,EndDate,CompleteDate,WonDate,"
+                "PercentComplete,WonDollars,ActualEarnedRevenue"
+            ),
+            "$top": "500",
+        }))
+    except Exception as e:
+        logger.warning(f"property-name opp fetch failed for {name!r}: {e}")
+        return []
+
+
 async def _fetch_customer_tickets(opp_ids: list[int], since: str, until: str) -> list[dict]:
     """Work tickets for the given opportunities scheduled in [since, until).
     Customer-scoped (by OpportunityID) so we never hit the company-wide $top cap."""
@@ -708,14 +733,30 @@ async def customer_360(company_id: int, db: Database = Depends(get_db)):
     from_cache = bool(opps)
     if not opps:  # cache miss (new company, or cache not populated) → live Aspire
         opps = await _fetch_customer_opps(company_id)
-    company_name = next((o.get("BillingCompanyName") for o in opps if o.get("BillingCompanyName")), None)
-    if not opps:
-        try:
-            co = _aspire._extract_list(await _aspire._get("Companies", {
-                "$filter": f"CompanyID eq {company_id}", "$select": "CompanyID,CompanyName", "$top": "1"}))
-            company_name = co[0].get("CompanyName") if co else None
-        except Exception:
-            company_name = None
+
+    # Canonical company name from the company's OWN record (not a billing name on a merged opp).
+    company_name = None
+    try:
+        co = _aspire._extract_list(await _aspire._get("Companies", {
+            "$filter": f"CompanyID eq {company_id}", "$select": "CompanyID,CompanyName", "$top": "1"}))
+        company_name = co[0].get("CompanyName") if co else None
+    except Exception:
+        company_name = None
+
+    # Also surface jobs at a property that shares this customer's name but bills through a
+    # management company (strata pattern) — otherwise a company-360 keyed on BillingCompanyID
+    # alone shows zero jobs. Additive, deduped by OpportunityID, exact name match only.
+    if company_name:
+        by_prop = await _fetch_opps_by_property_name(company_name)
+        if by_prop:
+            have = {o.get("OpportunityID") for o in opps}
+            added = [o for o in by_prop if o.get("OpportunityID") not in have]
+            if added:
+                opps = opps + added
+                from_cache = False  # supplemented from live Aspire
+
+    if not company_name:  # company record gone → fall back to a billing name, else 404
+        company_name = next((o.get("BillingCompanyName") for o in opps if o.get("BillingCompanyName")), None)
         if not company_name:
             raise HTTPException(status_code=404, detail="Customer (company) not found")
     properties: dict[int, dict] = {}
