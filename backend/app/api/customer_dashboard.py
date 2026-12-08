@@ -760,6 +760,8 @@ async def _portal_activity_and_jobs(
                 "WHERE customer_key = ?", [customer_key])
             sales_counts["open_tasks"] = sum(1 for tk in tasks if (tk.get("status") or "open") == "open")
             for tk in tasks:
+                if (tk.get("status") or "open") == "cancelled":
+                    continue  # cancelled tasks are noise in the customer story
                 title = tk.get("title") or "task"
                 ca = (tk.get("created_at") or "")[:10]
                 if ca:
