@@ -985,7 +985,8 @@ async def my_worklist(user: dict = Depends(current_actor), db: Database = Depend
 
 @router.get("/worklist/all", dependencies=[Depends(require_access)])
 async def all_worklist(assignee_user_id: Optional[int] = None, source: Optional[str] = None,
-                       bucket: Optional[str] = None, db: Database = Depends(get_db)):
+                       bucket: Optional[str] = None, hot: Optional[bool] = None,
+                       db: Database = Depends(get_db)):
     """GLOBAL oversight worklist — every open item across all four sources AND all people, NOT
     scoped to the caller (that's /worklist/mine). The management 'who owes what' board:
       sales_task / sales_followup  — all open sales tasks + pending follow-ups
@@ -1081,6 +1082,30 @@ async def all_worklist(assignee_user_id: Optional[int] = None, source: Optional[
         if it.get("customer_key"):
             it["customer_name"] = name_by_key.get(it["customer_key"])
 
+    # Stable per-item key + "Hot List" flag (curated prioritization, across all sources)
+    try:
+        hot_keys = {r["item_key"] for r in await db._q("SELECT item_key FROM worklist_hot", [])}
+    except Exception:
+        hot_keys = set()
+    for it in items:
+        it["hot_key"] = f"{it['source']}:{it['id']}"
+        it["hot"] = it["hot_key"] in hot_keys
+
+    # Summary counts computed over the UNFILTERED set, so the chips always show the real totals
+    by_bucket: dict = {}
+    by_source: dict = {}
+    by_assignee: dict = {}
+    hot_total = 0
+    for it in items:
+        by_bucket[it["bucket"]] = by_bucket.get(it["bucket"], 0) + 1
+        by_source[it["source"]] = by_source.get(it["source"], 0) + 1
+        if it["hot"]:
+            hot_total += 1
+        who = it.get("who") or "Unassigned"
+        akey = str(it.get("who_user_id")) if it.get("who_user_id") else f"name:{who}"
+        by_assignee.setdefault(akey, {"name": who, "user_id": it.get("who_user_id"), "count": 0})
+        by_assignee[akey]["count"] += 1
+
     # Filters
     if source:
         items = [it for it in items if it.get("source") == source]
@@ -1088,22 +1113,39 @@ async def all_worklist(assignee_user_id: Optional[int] = None, source: Optional[
         items = [it for it in items if it.get("bucket") == bucket]
     if assignee_user_id is not None:
         items = [it for it in items if it.get("who_user_id") == assignee_user_id]
+    if hot:
+        items = [it for it in items if it.get("hot")]
 
-    items.sort(key=lambda x: (_BUCKET_ORDER.get(x.get("bucket"), 9), x.get("due_date") or "9999-99-99"))
+    # Hot items float to the top, then by urgency bucket, then due date
+    items.sort(key=lambda x: (0 if x.get("hot") else 1,
+                              _BUCKET_ORDER.get(x.get("bucket"), 9),
+                              x.get("due_date") or "9999-99-99"))
 
-    by_bucket: dict = {}
-    by_source: dict = {}
-    by_assignee: dict = {}
-    for it in items:
-        by_bucket[it["bucket"]] = by_bucket.get(it["bucket"], 0) + 1
-        by_source[it["source"]] = by_source.get(it["source"], 0) + 1
-        who = it.get("who") or "Unassigned"
-        akey = str(it.get("who_user_id")) if it.get("who_user_id") else f"name:{who}"
-        by_assignee.setdefault(akey, {"name": who, "user_id": it.get("who_user_id"), "count": 0})
-        by_assignee[akey]["count"] += 1
-    return {"count": len(items), "counts": by_bucket, "sources": by_source,
+    return {"count": len(items), "counts": by_bucket, "sources": by_source, "hot": hot_total,
             "assignees": sorted(by_assignee.values(), key=lambda a: (-a["count"], a["name"] or "")),
             "items": items}
+
+
+class HotIn(BaseModel):
+    item_key: str
+    hot: bool
+
+
+@router.post("/worklist/hot", dependencies=[Depends(require_access)])
+async def set_worklist_hot(body: HotIn, user: dict = Depends(current_actor), db: Database = Depends(get_db)):
+    """Add or remove a worklist item from the curated 'Hot List' (prioritization). item_key is the
+    '{source}:{id}' key from /worklist/all (e.g. 'sales_task:42', 'cx_comms:2999:welcome'). Works
+    for any of the four sources; presence of a row = flagged hot."""
+    key = (body.item_key or "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="item_key required")
+    if body.hot:
+        await db._q(
+            "INSERT OR IGNORE INTO worklist_hot (item_key, flagged_by) VALUES (?, ?)",
+            [key, user.get("name") or user.get("email")])
+    else:
+        await db._q("DELETE FROM worklist_hot WHERE item_key = ?", [key])
+    return {"ok": True, "item_key": key, "hot": body.hot}
 
 
 # ── Lanes (Day-to-day / Workflows / Projects) and "waiting on" ────────────────────

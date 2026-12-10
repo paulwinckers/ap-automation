@@ -4,13 +4,14 @@
  *   sales_task / sales_followup  — open sales tasks + pending follow-ups
  *   cx_comms                     — due client-comms, by role owner
  *   prep                         — open prep-checklist items, by assignee
- * Group by Person (default), Due date, or Source; filter by source + search; mark sales/prep
- * items done inline. Backed by GET /sales/worklist/all. A management "who owes what" view.
+ * A single flat list sorted hot-first then by urgency, with filters: assignee, source, due
+ * bucket, and the curated "Hot List". 🔥 toggles an item onto the Hot List. Mark sales/prep
+ * items done inline. Backed by GET /sales/worklist/all (+ POST /sales/worklist/hot).
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  listAllWorklist, patchSalesTask, patchSalesActivity, skipCxAction, setChecklistStatus,
-  currentUser, AllWorklistItem, AssigneeTally,
+  listAllWorklist, setWorklistHot, patchSalesTask, patchSalesActivity, skipCxAction,
+  setChecklistStatus, currentUser, AllWorklistItem, AssigneeTally,
 } from '../lib/api';
 import { Link } from 'react-router-dom';
 
@@ -27,7 +28,7 @@ function customerLabel(it: AllWorklistItem): string {
   const [kind, id] = key.split(':');
   return kind === 'company' ? `Company #${id}` : kind === 'contact' ? `Contact #${id}` : key;
 }
-const keyOf = (it: AllWorklistItem) => `${it.source}-${it.id}`;
+const keyOf = (it: AllWorklistItem) => it.hot_key || `${it.source}-${it.id}`;
 
 const BUCKETS: { key: AllWorklistItem['bucket']; label: string; color: string; bg: string }[] = [
   { key: 'overdue', label: 'Overdue',   color: '#991b1b', bg: '#fef2f2' },
@@ -49,18 +50,21 @@ const SOURCE_FILTERS: { key: string; label: string }[] = [
   { key: 'cx_comms', label: 'Client emails' },
   { key: 'prep', label: 'Job prep' },
 ];
-type GroupBy = 'person' | 'due' | 'source';
 
 export default function AllWork() {
   const me = currentUser();
   const [items, setItems] = useState<AllWorklistItem[]>([]);
   const [assignees, setAssignees] = useState<AssigneeTally[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [hotTotal, setHotTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [groupBy, setGroupBy] = useState<GroupBy>('person');
+  // Filters
   const [srcFilter, setSrcFilter] = useState<Set<string>>(new Set());
+  const [bucketFilter, setBucketFilter] = useState<string>('all');
+  const [assigneeFilter, setAssigneeFilter] = useState<string>('all');  // matches `who` name, or 'all'
+  const [hotOnly, setHotOnly] = useState(false);
   const [query, setQuery] = useState('');
 
   async function load() {
@@ -70,6 +74,7 @@ export default function AllWork() {
       setItems(r.items || []);
       setAssignees(r.assignees || []);
       setCounts(r.counts || {});
+      setHotTotal(r.hot || 0);
     } catch (e: any) {
       setErr(e?.message || 'Could not load the task board.');
     } finally {
@@ -78,37 +83,21 @@ export default function AllWork() {
   }
   useEffect(() => { load(); }, []);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return items.filter(it => {
-      if (srcFilter.size && !srcFilter.has(it.source)) return false;
-      if (!q) return true;
-      return [it.title, it.job, customerLabel(it), it.who]
-        .filter(Boolean).join(' ').toLowerCase().includes(q);
-    });
-  }, [items, srcFilter, query]);
-
-  // Grouping
-  const groups = useMemo(() => {
-    const by = new Map<string, AllWorklistItem[]>();
-    for (const it of filtered) {
-      let k: string;
-      if (groupBy === 'person') k = it.who || 'Unassigned';
-      else if (groupBy === 'source') k = SOURCE_META[it.source]?.tag || it.source;
-      else k = BUCKETS.find(b => b.key === it.bucket)?.label || 'No date';
-      by.set(k, [...(by.get(k) || []), it]);
+  async function toggleHot(it: AllWorklistItem) {
+    const key = it.hot_key;
+    if (!key) return;
+    const next = !it.hot;
+    // optimistic
+    setItems(prev => prev.map(x => x.hot_key === key ? { ...x, hot: next } : x));
+    setHotTotal(n => n + (next ? 1 : -1));
+    try {
+      await setWorklistHot(key, next);
+    } catch (e: any) {
+      setItems(prev => prev.map(x => x.hot_key === key ? { ...x, hot: !next } : x));
+      setHotTotal(n => n - (next ? 1 : -1));
+      setErr(e?.message || 'Could not update the Hot List.');
     }
-    const arr = [...by.entries()].map(([label, rows]) => {
-      rows.sort((a, b) => BUCKET_RANK[a.bucket] - BUCKET_RANK[b.bucket] || (a.due_date || '9999').localeCompare(b.due_date || '9999'));
-      const worst = rows[0]?.bucket || 'someday';
-      return { label, rows, rank: BUCKET_RANK[worst], overdue: rows.filter(r => r.bucket === 'overdue').length };
-    });
-    if (groupBy === 'due') {
-      return arr.sort((a, b) => (BUCKETS.findIndex(x => x.label === a.label)) - (BUCKETS.findIndex(x => x.label === b.label)));
-    }
-    // person / source: most urgent first, then biggest
-    return arr.sort((a, b) => a.rank - b.rank || b.rows.length - a.rows.length || a.label.localeCompare(b.label));
-  }, [filtered, groupBy]);
+  }
 
   async function markDone(it: AllWorklistItem) {
     setBusy(true); setErr('');
@@ -116,8 +105,8 @@ export default function AllWork() {
       if (it.source === 'sales_task') await patchSalesTask(Number(it.id), { status: 'done' });
       else if (it.source === 'sales_followup') await patchSalesActivity(Number(it.id), { next_action_done: true });
       else if (it.source === 'prep' && it.opportunity_id && it.item_key)
-        await setChecklistStatus(it.opportunity_id, it.item_key, 'complete', null, me?.name || undefined);
-      setItems(prev => prev.filter(x => keyOf(x) !== keyOf(it)));
+        await setChecklistStatus(it.opportunity_id, String(it.item_key), 'complete', null, me?.name || undefined);
+      removeItem(it);
     } catch (e: any) {
       setErr(e?.message || 'Could not update that item.');
     } finally { setBusy(false); }
@@ -130,40 +119,68 @@ export default function AllWork() {
       else if (it.source === 'cx_comms' && it.opportunity_id && it.action_key)
         await skipCxAction(it.opportunity_id, it.action_key, me?.name || undefined);
       else if (it.source === 'prep' && it.opportunity_id && it.item_key)
-        await setChecklistStatus(it.opportunity_id, it.item_key, 'na', null, me?.name || undefined);
-      setItems(prev => prev.filter(x => keyOf(x) !== keyOf(it)));
+        await setChecklistStatus(it.opportunity_id, String(it.item_key), 'na', null, me?.name || undefined);
+      removeItem(it);
     } catch (e: any) {
       setErr(e?.message || 'Could not update that item.');
     } finally { setBusy(false); }
   }
+  function removeItem(it: AllWorklistItem) {
+    setItems(prev => prev.filter(x => keyOf(x) !== keyOf(it)));
+    setCounts(prev => ({ ...prev, [it.bucket]: Math.max(0, (prev[it.bucket] || 1) - 1) }));
+    if (it.hot) setHotTotal(n => Math.max(0, n - 1));
+  }
 
-  const btn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', borderRadius: 8,
-    padding: '5px 11px', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' };
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const out = items.filter(it => {
+      if (hotOnly && !it.hot) return false;
+      if (srcFilter.size && !srcFilter.has(it.source)) return false;
+      if (bucketFilter !== 'all' && it.bucket !== bucketFilter) return false;
+      if (assigneeFilter !== 'all' && (it.who || 'Unassigned') !== assigneeFilter) return false;
+      if (!q) return true;
+      return [it.title, it.job, customerLabel(it), it.who]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+    out.sort((a, b) =>
+      (a.hot ? 0 : 1) - (b.hot ? 0 : 1) ||
+      BUCKET_RANK[a.bucket] - BUCKET_RANK[b.bucket] ||
+      (a.due_date || '9999').localeCompare(b.due_date || '9999'));
+    return out;
+  }, [items, hotOnly, srcFilter, bucketFilter, assigneeFilter, query]);
+
+  const btn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', borderRadius: 7,
+    padding: '3px 9px', fontSize: 12, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' };
+  const chip = (on: boolean, onBg: string, onColor: string): React.CSSProperties => ({
+    ...btn, borderRadius: 999, padding: '4px 11px',
+    background: on ? onBg : '#fff', color: on ? onColor : '#64748b', borderColor: on ? onColor + '55' : '#e2e8f0' });
 
   function row(it: AllWorklistItem, idx: number) {
     const meta = SOURCE_META[it.source] || { icon: '•', tag: it.source, tagBg: '#f1f5f9', tagColor: '#475569' };
     const b = BUCKETS.find(x => x.key === it.bucket)!;
     const context = [
-      groupBy !== 'person' ? (it.who || 'Unassigned') : '',
+      it.who || 'Unassigned',
       it.source === 'cx_comms' ? (it.job || '') : it.source === 'prep' ? (it.job || '') : customerLabel(it),
       it.due_date ? `due ${pretty(it.due_date)}` : (it.source === 'cx_comms' ? (it.last_sent ? `last sent ${pretty(it.last_sent)}` : 'not sent yet') : ''),
     ].filter(Boolean).join(' · ');
     return (
-      <div key={keyOf(it)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px',
-        flexWrap: 'wrap', borderTop: idx === 0 ? 'none' : '1px solid #f1f5f9' }}>
-        <span title={meta.tag} style={{ fontSize: 16 }}>{meta.icon}</span>
+      <div key={keyOf(it)} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '6px 10px',
+        flexWrap: 'wrap', borderTop: idx === 0 ? 'none' : '1px solid #f1f5f9',
+        background: it.hot ? '#fff7ed' : '#fff' }}>
+        <button onClick={() => toggleHot(it)} title={it.hot ? 'Remove from Hot List' : 'Add to Hot List'}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, lineHeight: 1,
+            padding: 0, flexShrink: 0, filter: it.hot ? 'none' : 'grayscale(1)', opacity: it.hot ? 1 : 0.35 }}>🔥</button>
+        <span title={meta.tag} style={{ fontSize: 14 }}>{meta.icon}</span>
         <div style={{ flex: '1 1 240px', minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <span style={{ background: meta.tagBg, color: meta.tagColor, fontSize: 10, fontWeight: 700,
               padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}>{meta.tag}</span>
-            {groupBy !== 'due' && (
-              <span style={{ background: b.bg, color: b.color, fontSize: 10, fontWeight: 700,
-                padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}>{b.label}</span>
-            )}
+            <span style={{ background: b.bg, color: b.color, fontSize: 10, fontWeight: 700,
+              padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}>{b.label}</span>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.title}</span>
             {it.unassigned && <span title="No role owner set" style={{ fontSize: 11, color: '#b45309' }}>⚑</span>}
           </div>
-          {context && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>{context}</div>}
+          {context && <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 1 }}>{context}</div>}
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {(it.customer_key || it.opportunity_id) && (
@@ -190,7 +207,7 @@ export default function AllWork() {
     );
   }
 
-  const total = filtered.length;
+  const anyFilter = srcFilter.size > 0 || bucketFilter !== 'all' || assigneeFilter !== 'all' || hotOnly || query.trim() !== '';
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto', padding: '24px 16px' }}>
@@ -199,43 +216,45 @@ export default function AllWork() {
         <button onClick={load} style={{ ...btn, color: '#475569' }}>↻ Refresh</button>
       </div>
       <div style={{ color: '#64748b', fontSize: 13, marginBottom: 14 }}>
-        Everyone's open tasks, follow-ups, client emails and job-prep — the whole team's load in one place.
+        Everyone's open tasks, follow-ups, client emails and job-prep — one list, filter any way you like. 🔥 adds to the Hot List.
       </div>
 
-      {/* Bucket summary */}
+      {/* Summary chips (whole-board totals) */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        {hotTotal > 0 && <span style={{ background: '#ffedd5', color: '#9a3412', fontWeight: 700, fontSize: 12,
+          padding: '4px 10px', borderRadius: 999 }}>🔥 Hot: {hotTotal}</span>}
         {BUCKETS.filter(b => counts[b.key]).map(b => (
           <span key={b.key} style={{ background: b.bg, color: b.color, fontWeight: 700, fontSize: 12,
             padding: '4px 10px', borderRadius: 999 }}>{b.label}: {counts[b.key]}</span>
         ))}
-        {total > 0 && <span style={{ background: '#0f172a', color: '#fff', fontWeight: 700, fontSize: 12,
-          padding: '4px 10px', borderRadius: 999 }}>Total: {total}</span>}
       </div>
 
-      {/* Controls: group-by + source filter + search */}
+      {/* Filters: Hot + Assignee + Source + Due bucket + Search */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
-        <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>Group by:</span>
-        {(['person', 'due', 'source'] as GroupBy[]).map(g => (
-          <button key={g} onClick={() => setGroupBy(g)} style={{
-            ...btn, borderRadius: 999, padding: '5px 12px', textTransform: 'capitalize',
-            background: groupBy === g ? '#1e3a5f' : '#fff', color: groupBy === g ? '#fff' : '#334155',
-            borderColor: groupBy === g ? '#1e3a5f' : '#cbd5e1',
-          }}>{g === 'due' ? 'Due date' : g}</button>
-        ))}
+        <button onClick={() => setHotOnly(v => !v)} style={chip(hotOnly, '#ffedd5', '#9a3412')}>🔥 Hot List</button>
+        <select value={assigneeFilter} onChange={e => setAssigneeFilter(e.target.value)}
+          style={{ ...btn, padding: '5px 9px', color: assigneeFilter === 'all' ? '#64748b' : '#0f172a', cursor: 'pointer' }}>
+          <option value="all">Everyone</option>
+          {assignees.map(a => <option key={a.name} value={a.name}>{a.name} ({a.count})</option>)}
+        </select>
+        <select value={bucketFilter} onChange={e => setBucketFilter(e.target.value)}
+          style={{ ...btn, padding: '5px 9px', color: bucketFilter === 'all' ? '#64748b' : '#0f172a', cursor: 'pointer' }}>
+          <option value="all">Any due date</option>
+          {BUCKETS.map(b => <option key={b.key} value={b.key}>{b.label}</option>)}
+        </select>
+        {anyFilter && (
+          <button onClick={() => { setSrcFilter(new Set()); setBucketFilter('all'); setAssigneeFilter('all'); setHotOnly(false); setQuery(''); }}
+            style={{ ...btn, color: '#64748b' }}>Clear filters</button>
+        )}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
-        {SOURCE_FILTERS.map(s => {
-          const on = srcFilter.has(s.key);
-          return (
-            <button key={s.key} onClick={() => setSrcFilter(prev => {
-              const n = new Set(prev); n.has(s.key) ? n.delete(s.key) : n.add(s.key); return n;
-            })} style={{ ...btn, borderRadius: 999, padding: '4px 11px', fontSize: 12,
-              background: on ? '#e0e7ff' : '#fff', color: on ? '#3730a3' : '#64748b',
-              borderColor: on ? '#c7d2fe' : '#e2e8f0' }}>
-              {SOURCE_META[s.key]?.icon} {s.label}
-            </button>
-          );
-        })}
+        {SOURCE_FILTERS.map(s => (
+          <button key={s.key} onClick={() => setSrcFilter(prev => {
+            const n = new Set(prev); n.has(s.key) ? n.delete(s.key) : n.add(s.key); return n;
+          })} style={chip(srcFilter.has(s.key), '#e0e7ff', '#3730a3')}>
+            {SOURCE_META[s.key]?.icon} {s.label}
+          </button>
+        ))}
         <input value={query} onChange={e => setQuery(e.target.value)}
           placeholder="Search person, job, customer, text…"
           style={{ flex: '1 1 220px', padding: '8px 12px', borderRadius: 10, border: '1px solid #d1d5db', fontSize: 14 }} />
@@ -246,25 +265,19 @@ export default function AllWork() {
 
       {loading ? (
         <div style={{ color: '#94a3b8', fontSize: 14, padding: '40px 0', textAlign: 'center' }}>Loading…</div>
-      ) : total === 0 ? (
+      ) : filtered.length === 0 ? (
         <div style={{ color: '#64748b', fontSize: 15, padding: '48px 16px', textAlign: 'center' }}>
-          {items.length === 0 ? '🎉 Nothing open across the team.' : 'No items match your filters.'}
+          {items.length === 0 ? '🎉 Nothing open across the team.'
+            : anyFilter ? 'No items match your filters.' : 'Nothing to show.'}
         </div>
-      ) : groups.map(g => (
-        <div key={g.label} style={{ marginBottom: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <span style={{ display: 'inline-block', background: '#f1f5f9', color: '#1e3a5f', fontWeight: 700,
-              fontSize: 13, padding: '3px 12px', borderRadius: 999 }}>
-              {groupBy === 'person' ? '👤 ' : groupBy === 'source' ? '' : ''}{g.label} · {g.rows.length}
-            </span>
-            {g.overdue > 0 && <span style={{ background: '#fef2f2', color: '#991b1b', fontWeight: 700,
-              fontSize: 11, padding: '2px 8px', borderRadius: 999 }}>{g.overdue} overdue</span>}
-          </div>
+      ) : (
+        <>
+          <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>{filtered.length} item{filtered.length === 1 ? '' : 's'}</div>
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden', background: '#fff' }}>
-            {g.rows.map((it, idx) => row(it, idx))}
+            {filtered.map((it, idx) => row(it, idx))}
           </div>
-        </div>
-      ))}
+        </>
+      )}
     </div>
   );
 }

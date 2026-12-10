@@ -713,6 +713,16 @@ async def lifespan(app: FastAPI):
                 updated_at  TEXT
             )
         """,
+        # "Hot List" — a curated prioritization flag on any worklist item, across all four
+        # sources. item_key = '{source}:{id}' (e.g. 'sales_task:42', 'cx_comms:2999:welcome',
+        # 'prep:2102:deposit_received'). Presence of a row = flagged hot.
+        "worklist_hot": """
+            CREATE TABLE IF NOT EXISTS worklist_hot (
+                item_key    TEXT PRIMARY KEY,
+                flagged_by  TEXT,
+                flagged_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+        """,
     }
     for tbl, ddl in _ENSURE_TABLES.items():
         try:

@@ -964,18 +964,25 @@ export interface AllWorklistItem extends Omit<WorklistItem, 'lane'> {
   who_user_id?: number | null;
   customer_name?: string | null;
   owner_email?: string | null;
+  hot_key?: string;       // '{source}:{id}' — stable key used for the Hot List
+  hot?: boolean;          // flagged on the curated Hot List
 }
 export interface AssigneeTally { name: string; user_id: number | null; count: number; }
-export async function listAllWorklist(params?: { assignee_user_id?: number; source?: string; bucket?: string }): Promise<{
+export async function listAllWorklist(params?: { assignee_user_id?: number; source?: string; bucket?: string; hot?: boolean }): Promise<{
   count: number; counts: Record<string, number>; sources: Record<string, number>;
-  assignees: AssigneeTally[]; items: AllWorklistItem[];
+  hot: number; assignees: AssigneeTally[]; items: AllWorklistItem[];
 }> {
   const q = new URLSearchParams();
   if (params?.assignee_user_id != null) q.set('assignee_user_id', String(params.assignee_user_id));
   if (params?.source) q.set('source', params.source);
   if (params?.bucket) q.set('bucket', params.bucket);
+  if (params?.hot) q.set('hot', 'true');
   const qs = q.toString();
   return request('GET', `/sales/worklist/all${qs ? '?' + qs : ''}`);
+}
+// Add/remove a worklist item from the curated Hot List.
+export async function setWorklistHot(item_key: string, hot: boolean): Promise<{ ok: boolean; item_key: string; hot: boolean }> {
+  return request('POST', '/sales/worklist/hot', { item_key, hot });
 }
 
 // "Waiting on": a portal person gets a linked task; anyone else is text + a date to chase.
