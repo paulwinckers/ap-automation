@@ -224,6 +224,17 @@ export default function Customer360Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerKey]);
 
+  // Keep the timeline fresh: refetch notes/tasks when the tab regains focus, and every 90s.
+  // loadSales never blanks the view, so this is invisible unless something actually changed.
+  useEffect(() => {
+    if (!customerKey) return;
+    const onVis = () => { if (document.visibilityState === 'visible') loadSales(customerKey); };
+    document.addEventListener('visibilitychange', onVis);
+    const t = setInterval(() => loadSales(customerKey), 90_000);
+    return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerKey]);
+
   async function addNote() {
     if (!customerKey || !nBody.trim()) return;
     setSalesBusy(true);

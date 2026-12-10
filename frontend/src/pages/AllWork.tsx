@@ -99,6 +99,30 @@ export default function AllWork() {
       setLoading(false);
     }
   }
+  // Background refresh — never blanks the list (no setLoading); keeps filters intact.
+  async function refreshQuiet() {
+    try {
+      if (mode === 'completed') {
+        const r = await listCompletedWorklist({ days: 30 });
+        setCompleted(r.items || []);
+      } else {
+        const r = await listAllWorklist();
+        setItems(r.items || []);
+        setAssignees(r.assignees || []);
+        setCounts(r.counts || {});
+        setHotTotal(r.hot || 0);
+      }
+    } catch { /* keep showing current data if a background refresh fails */ }
+  }
+
+  // Refetch when the tab regains focus, and poll every 90s while it's open.
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === 'visible') refreshQuiet(); };
+    document.addEventListener('visibilitychange', onVis);
+    const t = setInterval(refreshQuiet, 90_000);
+    return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t); };
+  }, [mode]);
+
   function switchMode(m: 'open' | 'completed') {
     setMode(m);
     if (m === 'completed' && !completedLoaded) loadCompleted();
