@@ -410,10 +410,22 @@ async def get_customer_report(company_id: int, week_start: str | None, db: Datab
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
-async def _search_customer_contacts(q: str) -> list[dict]:
+# Aspire ContactTypeName values that mark a sales prospect / lead (matched as substrings,
+# case-insensitive, so "Prospect", "Lead", "Sales Lead" all count).
+_PROSPECT_TYPE_HINTS = ("prospect", "lead")
+
+
+def _is_prospect_type(contact_type: str) -> bool:
+    t = (contact_type or "").lower()
+    return any(h in t for h in _PROSPECT_TYPE_HINTS)
+
+
+async def _search_customer_contacts(q: str, prospects_only: bool = False) -> list[dict]:
     """Search Aspire Contacts by name — for residential customers that bill to a
     person, not a company. Name filter server-side (single OR predicate, safe);
-    exclude Employees in memory to avoid the combined-filter OData quirk."""
+    exclude Employees in memory to avoid the combined-filter OData quirk.
+    prospects_only=True keeps only prospect/lead contact types (for surfacing leads
+    with no opportunity yet, which never reach the spine cache)."""
     q_safe = (q or "").replace("'", "''")
     try:
         rows = _aspire._extract_list(await _aspire._get("Contacts", {
@@ -429,13 +441,16 @@ async def _search_customer_contacts(q: str) -> list[dict]:
     for r in rows:
         if r.get("Active") is False:
             continue
-        if (r.get("ContactTypeName") or "").lower() in ("employee", "vendor"):
+        ctype = r.get("ContactTypeName") or ""
+        if ctype.lower() in ("employee", "vendor"):
+            continue
+        if prospects_only and not _is_prospect_type(ctype):
             continue
         name = " ".join(filter(None, [r.get("FirstName"), r.get("LastName")])).strip()
         if not r.get("ContactID") or not name:
             continue
         out.append({"contact_id": r.get("ContactID"), "name": name,
-                    "email": r.get("Email"), "company": r.get("CompanyName")})
+                    "email": r.get("Email"), "company": r.get("CompanyName"), "type": ctype})
     return out[:25]
 
 
@@ -467,6 +482,20 @@ async def search_customers(q: str = Query(..., min_length=2), db: Database = Dep
     except Exception as e:
         logger.warning(f"spine search failed, falling back to live Aspire: {e}")
         results = []
+    # Always surface Aspire prospect/lead contacts: they have no jobs, so they never land in
+    # the spine cache, and a company hit above would otherwise suppress the live fallback.
+    try:
+        seen = {(r["kind"], r["id"]) for r in results}
+        for c in await _search_customer_contacts(q, prospects_only=True):
+            if ("contact", c["contact_id"]) in seen:
+                continue
+            extra = c.get("company") or c.get("email")
+            results.append({
+                "kind": "contact", "id": c["contact_id"], "name": c["name"], "prospect": True,
+                "sub": (c.get("type") or "Prospect") + (f" · {extra}" if extra else ""),
+            })
+    except Exception as e:
+        logger.warning(f"prospect contact search failed (non-fatal): {e}")
     if not results:
         # Cache miss (new customer, or cache not yet populated) → live Aspire.
         companies = await _search_companies(q)

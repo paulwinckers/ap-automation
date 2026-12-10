@@ -761,7 +761,7 @@ export function aspireOpportunityUrl(oppId: number): string {
 }
 
 // Unified customer search — companies (commercial) + contacts (residential bill to a person).
-export interface CustomerEntity { kind: 'company' | 'contact'; id: number; name: string; sub: string; }
+export interface CustomerEntity { kind: 'company' | 'contact'; id: number; name: string; sub: string; prospect?: boolean; }
 export async function searchCustomerEntities(q: string): Promise<CustomerEntity[]> {
   const r = await request<{ results: CustomerEntity[] }>('GET', `/customer/search?q=${encodeURIComponent(q)}`);
   return r.results || [];

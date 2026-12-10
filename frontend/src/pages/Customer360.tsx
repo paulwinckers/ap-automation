@@ -326,8 +326,10 @@ export default function Customer360Page() {
               {results.map(e => (
                 <button key={`${e.kind}-${e.id}`} onClick={() => pick(e)}
                   style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '9px 12px', border: 'none', borderTop: '1px solid #f1f5f9', background: 'none', cursor: 'pointer', fontSize: 13.5, color: '#111827' }}>
-                  <span style={pill(e.kind === 'company' ? '#eef2ff' : '#ecfccb', e.kind === 'company' ? '#3730a3' : '#3f6212')}>
-                    {e.kind === 'company' ? '🏢 Company' : '👤 Contact'}
+                  <span style={pill(
+                    e.prospect ? '#fef3c7' : e.kind === 'company' ? '#eef2ff' : '#ecfccb',
+                    e.prospect ? '#92400e' : e.kind === 'company' ? '#3730a3' : '#3f6212')}>
+                    {e.prospect ? '🌱 Prospect' : e.kind === 'company' ? '🏢 Company' : '👤 Contact'}
                   </span>
                   <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</span>
                   {e.sub && <span style={{ fontSize: 11, color: '#9ca3af', flexShrink: 0 }}>{e.sub}</span>}
