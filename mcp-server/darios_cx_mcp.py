@@ -926,6 +926,57 @@ async def list_due_items(assignee: Optional[str] = None, due_before: Optional[st
 
 
 @mcp.tool()
+async def get_all_tasks(source: Optional[str] = None, bucket: Optional[str] = None,
+                        hot: Optional[bool] = None, assignee_user_id: Optional[int] = None) -> dict:
+    """TEAM-WIDE 'All Tasks' board — every OPEN item across all four worklist sources AND all
+    people (not just the signed-in person; for that use get_my_worklist). The management
+    'who owes what' view behind the /all-tasks screen. Each item carries: source
+    (sales_task | sales_followup | cx_comms | prep), who (assignee) + who_user_id, customer_name,
+    job, a due bucket, `hot` (on the Hot List?) and `hot_key` ('{source}:{id}', pass to
+    set_task_hot). Also returns summary counts per bucket, per source and per assignee, and the
+    hot total.
+    Filters (all optional — omit for the whole team): source; bucket
+    (overdue | today | week | later | none); hot=true for only Hot-List items; assignee_user_id
+    for one person (get ids from get_assignees). Sorted hot-first, then bucket then due date."""
+    params: dict = {}
+    if source:
+        params["source"] = source
+    if bucket:
+        params["bucket"] = bucket
+    if hot is not None:
+        params["hot"] = hot
+    if assignee_user_id is not None:
+        params["assignee_user_id"] = assignee_user_id
+    return await _get("/sales/worklist/all", params)
+
+
+@mcp.tool()
+async def set_task_hot(item_key: str, hot: bool = True) -> dict:
+    """Flag (hot=True) or unflag (hot=False) a worklist item on the shared '🔥 Hot List' for
+    prioritization — flagged items float to the top of the All Tasks board for everyone.
+    `item_key` is the `hot_key` from get_all_tasks ('{source}:{id}', e.g. 'sales_task:42',
+    'cx_comms:2999:welcome'). Works for any of the four sources."""
+    return await _post("/sales/worklist/hot", {"item_key": item_key, "hot": hot})
+
+
+@mcp.tool()
+async def list_completed_tasks(days: int = 30, source: Optional[str] = None,
+                               assignee_user_id: Optional[int] = None) -> dict:
+    """Recently COMPLETED tasks + follow-ups (done or cancelled), newest first — the items that
+    dropped off the All Tasks board when marked Done/N-A, so finished work can be reviewed or
+    REOPENED. `days` windows by completion date (default 30). Optional `source` /
+    `assignee_user_id` filters. To reopen a task, call update_task(task_id, status='open');
+    follow-ups are reopened from the board. (cx_comms + prep aren't listed here — they live in
+    their own surfaces.)"""
+    params: dict = {"days": days}
+    if source:
+        params["source"] = source
+    if assignee_user_id is not None:
+        params["assignee_user_id"] = assignee_user_id
+    return await _get("/sales/worklist/completed", params)
+
+
+@mcp.tool()
 async def create_sales_opportunity(opportunity_name: str, opportunity_type: str, confirmed: bool,
                                    property_id: Optional[int] = None, division_id: Optional[int] = None,
                                    sales_rep_id: Optional[int] = None, start_date: Optional[str] = None,
