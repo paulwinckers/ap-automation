@@ -1148,6 +1148,69 @@ async def set_worklist_hot(body: HotIn, user: dict = Depends(current_actor), db:
     return {"ok": True, "item_key": key, "hot": body.hot}
 
 
+@router.get("/worklist/completed", dependencies=[Depends(require_access)])
+async def completed_worklist(days: int = 30, assignee_user_id: Optional[int] = None,
+                             source: Optional[str] = None, db: Database = Depends(get_db)):
+    """Recently COMPLETED worklist items — done/cancelled sales tasks + done follow-ups, newest
+    first, so finished work can be reviewed and REOPENED. These are the items that drop off the
+    All Tasks board when marked Done/N-A (cx_comms + prep live in their own surfaces). `days`
+    windows by completion date. Reopen via PATCH /sales/task/{id} (status=open) or
+    PATCH /sales/activity/{id} (next_action_done=false)."""
+    from datetime import date, timedelta
+    cutoff = (datetime.now(timezone.utc).date() - timedelta(days=max(1, days))).isoformat()
+    items: list[dict] = []
+    for t in await db._q("SELECT * FROM sales_tasks WHERE status IN ('done','cancelled')", []):
+        when = (t.get("done_at") or t.get("updated_at") or t.get("created_at") or "")[:10]
+        if when and when < cutoff:
+            continue
+        items.append({"kind": "task", "source": "sales_task", "id": t["id"], "title": t.get("title"),
+                      "detail": t.get("detail"), "customer_key": t.get("customer_key"),
+                      "who": t.get("assignee"), "who_user_id": t.get("assignee_user_id"),
+                      "opportunity_id": t.get("opportunity_id"), "status": t.get("status"),
+                      "completed_at": t.get("done_at") or t.get("updated_at")})
+    for a in await db._q(
+            "SELECT * FROM sales_activities WHERE next_action_done = 1 AND next_action_date IS NOT NULL", []):
+        when = (a.get("updated_at") or a.get("created_at") or "")[:10]
+        if when and when < cutoff:
+            continue
+        items.append({"kind": "followup", "source": "sales_followup", "id": a["id"],
+                      "title": a.get("next_action_note") or (a.get("body") or "")[:60],
+                      "customer_key": a.get("customer_key"), "who": a.get("created_by"),
+                      "who_user_id": a.get("created_by_user_id"), "status": "done",
+                      "activity_type": a.get("type"), "completed_at": a.get("updated_at")})
+
+    # Resolve customer names from the spine cache
+    ckeys = list({it["customer_key"] for it in items if it.get("customer_key")})
+    name_by_key: dict = {}
+    for i in range(0, len(ckeys), 90):
+        chunk = ckeys[i:i + 90]
+        ph = ",".join("?" for _ in chunk)
+        try:
+            for cr in await db._q(f"SELECT customer_key, name FROM spine_customers WHERE customer_key IN ({ph})", chunk):
+                name_by_key[cr["customer_key"]] = cr.get("name")
+        except Exception:
+            pass
+    for it in items:
+        if it.get("customer_key"):
+            it["customer_name"] = name_by_key.get(it["customer_key"])
+
+    by_assignee: dict = {}
+    for it in items:
+        who = it.get("who") or "Unassigned"
+        akey = str(it.get("who_user_id")) if it.get("who_user_id") else f"name:{who}"
+        by_assignee.setdefault(akey, {"name": who, "user_id": it.get("who_user_id"), "count": 0})
+        by_assignee[akey]["count"] += 1
+
+    if source:
+        items = [it for it in items if it.get("source") == source]
+    if assignee_user_id is not None:
+        items = [it for it in items if it.get("who_user_id") == assignee_user_id]
+    items.sort(key=lambda x: (x.get("completed_at") or ""), reverse=True)
+
+    return {"count": len(items), "days": days, "items": items,
+            "assignees": sorted(by_assignee.values(), key=lambda a: (-a["count"], a["name"] or ""))}
+
+
 # ── Lanes (Day-to-day / Workflows / Projects) and "waiting on" ────────────────────
 
 async def _project_opp_ids(db: Database) -> set:

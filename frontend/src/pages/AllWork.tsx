@@ -10,8 +10,8 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  listAllWorklist, setWorklistHot, patchSalesTask, patchSalesActivity, skipCxAction,
-  setChecklistStatus, currentUser, AllWorklistItem, AssigneeTally,
+  listAllWorklist, listCompletedWorklist, setWorklistHot, patchSalesTask, patchSalesActivity,
+  skipCxAction, setChecklistStatus, currentUser, AllWorklistItem, AssigneeTally, CompletedItem,
 } from '../lib/api';
 import { Link } from 'react-router-dom';
 
@@ -66,6 +66,10 @@ export default function AllWork() {
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');  // matches `who` name, or 'all'
   const [hotOnly, setHotOnly] = useState(false);
   const [query, setQuery] = useState('');
+  // Completed (done/cancelled) view
+  const [mode, setMode] = useState<'open' | 'completed'>('open');
+  const [completed, setCompleted] = useState<CompletedItem[]>([]);
+  const [completedLoaded, setCompletedLoaded] = useState(false);
 
   async function load() {
     setLoading(true); setErr('');
@@ -82,6 +86,34 @@ export default function AllWork() {
     }
   }
   useEffect(() => { load(); }, []);
+
+  async function loadCompleted() {
+    setLoading(true); setErr('');
+    try {
+      const r = await listCompletedWorklist({ days: 30 });
+      setCompleted(r.items || []);
+      setCompletedLoaded(true);
+    } catch (e: any) {
+      setErr(e?.message || 'Could not load completed items.');
+    } finally {
+      setLoading(false);
+    }
+  }
+  function switchMode(m: 'open' | 'completed') {
+    setMode(m);
+    if (m === 'completed' && !completedLoaded) loadCompleted();
+  }
+  async function reopen(it: CompletedItem) {
+    setBusy(true); setErr('');
+    try {
+      if (it.source === 'sales_task') await patchSalesTask(it.id, { status: 'open' });
+      else await patchSalesActivity(it.id, { next_action_done: false });
+      setCompleted(prev => prev.filter(x => !(x.source === it.source && x.id === it.id)));
+      load();   // it's back on the open board
+    } catch (e: any) {
+      setErr(e?.message || 'Could not reopen that item.');
+    } finally { setBusy(false); }
+  }
 
   async function toggleHot(it: AllWorklistItem) {
     const key = it.hot_key;
@@ -149,6 +181,16 @@ export default function AllWork() {
     return out;
   }, [items, hotOnly, srcFilter, bucketFilter, assigneeFilter, query]);
 
+  const filteredCompleted = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return completed.filter(it => {
+      if (srcFilter.size && !srcFilter.has(it.source)) return false;
+      if (assigneeFilter !== 'all' && (it.who || 'Unassigned') !== assigneeFilter) return false;
+      if (!q) return true;
+      return [it.title, it.customer_name, it.who].filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+  }, [completed, srcFilter, assigneeFilter, query]);
+
   const btn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', borderRadius: 7,
     padding: '3px 9px', fontSize: 12, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' };
   const chip = (on: boolean, onBg: string, onColor: string): React.CSSProperties => ({
@@ -207,6 +249,35 @@ export default function AllWork() {
     );
   }
 
+  function completedRow(it: CompletedItem, idx: number) {
+    const meta = SOURCE_META[it.source] || { icon: '•', tag: it.source, tagBg: '#f1f5f9', tagColor: '#475569' };
+    const cancelled = it.status === 'cancelled';
+    const context = [it.who || 'Unassigned', it.customer_name || '',
+      it.completed_at ? `${cancelled ? 'cancelled' : 'done'} ${pretty(it.completed_at)}` : ''].filter(Boolean).join(' · ');
+    return (
+      <div key={`${it.source}-${it.id}`} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '6px 10px',
+        flexWrap: 'wrap', borderTop: idx === 0 ? 'none' : '1px solid #f1f5f9', background: '#fff' }}>
+        <span title={meta.tag} style={{ fontSize: 14, opacity: 0.55 }}>{meta.icon}</span>
+        <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: '#64748b', display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+            <span style={{ background: meta.tagBg, color: meta.tagColor, fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4 }}>{meta.tag}</span>
+            <span style={{ background: cancelled ? '#f3f4f6' : '#ecfdf5', color: cancelled ? '#6b7280' : '#15803d',
+              fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4 }}>{cancelled ? 'Cancelled' : 'Done'}</span>
+            <span style={{ textDecoration: 'line-through', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.title}</span>
+          </div>
+          {context && <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 1 }}>{context}</div>}
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {it.customer_key && (
+            <Link to={`/dashboards/customer/360?key=${encodeURIComponent(it.customer_key)}`}
+              style={{ ...btn, color: '#1e3a5f', textDecoration: 'none' }}>👤 360</Link>
+          )}
+          <button onClick={() => reopen(it)} disabled={busy} style={{ ...btn, color: '#2563eb' }}>↩ Reopen</button>
+        </div>
+      </div>
+    );
+  }
+
   const anyFilter = srcFilter.size > 0 || bucketFilter !== 'all' || assigneeFilter !== 'all' || hotOnly || query.trim() !== '';
 
   return (
@@ -215,33 +286,49 @@ export default function AllWork() {
         <h1 style={{ fontSize: 22, fontWeight: 800, color: '#0f172a', margin: 0 }}>All Tasks</h1>
         <button onClick={load} style={{ ...btn, color: '#475569' }}>↻ Refresh</button>
       </div>
-      <div style={{ color: '#64748b', fontSize: 13, marginBottom: 14 }}>
+      <div style={{ color: '#64748b', fontSize: 13, marginBottom: 12 }}>
         Everyone's open tasks, follow-ups, client emails and job-prep — one list, filter any way you like. 🔥 adds to the Hot List.
       </div>
 
-      {/* Summary chips (whole-board totals) */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-        {hotTotal > 0 && <span style={{ background: '#ffedd5', color: '#9a3412', fontWeight: 700, fontSize: 12,
-          padding: '4px 10px', borderRadius: 999 }}>🔥 Hot: {hotTotal}</span>}
-        {BUCKETS.filter(b => counts[b.key]).map(b => (
-          <span key={b.key} style={{ background: b.bg, color: b.color, fontWeight: 700, fontSize: 12,
-            padding: '4px 10px', borderRadius: 999 }}>{b.label}: {counts[b.key]}</span>
-        ))}
+      {/* Open / Completed mode */}
+      <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+        <button onClick={() => switchMode('open')} style={{ ...btn, borderRadius: 999, padding: '5px 14px',
+          background: mode === 'open' ? '#1e3a5f' : '#fff', color: mode === 'open' ? '#fff' : '#334155',
+          borderColor: mode === 'open' ? '#1e3a5f' : '#cbd5e1' }}>Open</button>
+        <button onClick={() => switchMode('completed')} style={{ ...btn, borderRadius: 999, padding: '5px 14px',
+          background: mode === 'completed' ? '#1e3a5f' : '#fff', color: mode === 'completed' ? '#fff' : '#334155',
+          borderColor: mode === 'completed' ? '#1e3a5f' : '#cbd5e1' }}>✓ Completed</button>
       </div>
+
+      {/* Summary chips (whole-board totals) — open mode only */}
+      {mode === 'open' && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+          {hotTotal > 0 && <span style={{ background: '#ffedd5', color: '#9a3412', fontWeight: 700, fontSize: 12,
+            padding: '4px 10px', borderRadius: 999 }}>🔥 Hot: {hotTotal}</span>}
+          {BUCKETS.filter(b => counts[b.key]).map(b => (
+            <span key={b.key} style={{ background: b.bg, color: b.color, fontWeight: 700, fontSize: 12,
+              padding: '4px 10px', borderRadius: 999 }}>{b.label}: {counts[b.key]}</span>
+          ))}
+        </div>
+      )}
 
       {/* Filters: Hot + Assignee + Source + Due bucket + Search */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
-        <button onClick={() => setHotOnly(v => !v)} style={chip(hotOnly, '#ffedd5', '#9a3412')}>🔥 Hot List</button>
+        {mode === 'open' && (
+          <button onClick={() => setHotOnly(v => !v)} style={chip(hotOnly, '#ffedd5', '#9a3412')}>🔥 Hot List</button>
+        )}
         <select value={assigneeFilter} onChange={e => setAssigneeFilter(e.target.value)}
           style={{ ...btn, padding: '5px 9px', color: assigneeFilter === 'all' ? '#64748b' : '#0f172a', cursor: 'pointer' }}>
           <option value="all">Everyone</option>
           {assignees.map(a => <option key={a.name} value={a.name}>{a.name} ({a.count})</option>)}
         </select>
-        <select value={bucketFilter} onChange={e => setBucketFilter(e.target.value)}
-          style={{ ...btn, padding: '5px 9px', color: bucketFilter === 'all' ? '#64748b' : '#0f172a', cursor: 'pointer' }}>
-          <option value="all">Any due date</option>
-          {BUCKETS.map(b => <option key={b.key} value={b.key}>{b.label}</option>)}
-        </select>
+        {mode === 'open' && (
+          <select value={bucketFilter} onChange={e => setBucketFilter(e.target.value)}
+            style={{ ...btn, padding: '5px 9px', color: bucketFilter === 'all' ? '#64748b' : '#0f172a', cursor: 'pointer' }}>
+            <option value="all">Any due date</option>
+            {BUCKETS.map(b => <option key={b.key} value={b.key}>{b.label}</option>)}
+          </select>
+        )}
         {anyFilter && (
           <button onClick={() => { setSrcFilter(new Set()); setBucketFilter('all'); setAssigneeFilter('all'); setHotOnly(false); setQuery(''); }}
             style={{ ...btn, color: '#64748b' }}>Clear filters</button>
@@ -265,6 +352,21 @@ export default function AllWork() {
 
       {loading ? (
         <div style={{ color: '#94a3b8', fontSize: 14, padding: '40px 0', textAlign: 'center' }}>Loading…</div>
+      ) : mode === 'completed' ? (
+        filteredCompleted.length === 0 ? (
+          <div style={{ color: '#64748b', fontSize: 15, padding: '48px 16px', textAlign: 'center' }}>
+            {completed.length === 0 ? 'No tasks or follow-ups completed in the last 30 days.' : 'No completed items match your filters.'}
+          </div>
+        ) : (
+          <>
+            <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>
+              {filteredCompleted.length} completed in the last 30 days · tap ↩ Reopen to put one back on the board
+            </div>
+            <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden', background: '#fff' }}>
+              {filteredCompleted.map((it, idx) => completedRow(it, idx))}
+            </div>
+          </>
+        )
       ) : filtered.length === 0 ? (
         <div style={{ color: '#64748b', fontSize: 15, padding: '48px 16px', textAlign: 'center' }}>
           {items.length === 0 ? '🎉 Nothing open across the team.'

@@ -229,8 +229,8 @@ async def list_projects(status: str = "active", is_template: Optional[bool] = No
         want_tmpl = is_template
         if want_tmpl is not None and bool(p.get("is_template")) != bool(want_tmpl):
             return False
-        if is_template is None and bool(p.get("is_template")):
-            return False   # templates hidden from the default board unless explicitly asked for
+        # Templates now appear in the default board too (with a TEMPLATE badge). Pass
+        # is_template=true to see ONLY templates (the 🧩 Templates filter).
         if customer_key and p.get("customer_key") != customer_key:
             return False
         if ql and ql not in (p.get("name") or "").lower() and ql not in (p.get("customer_label") or "").lower():

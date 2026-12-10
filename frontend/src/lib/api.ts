@@ -984,6 +984,32 @@ export async function listAllWorklist(params?: { assignee_user_id?: number; sour
 export async function setWorklistHot(item_key: string, hot: boolean): Promise<{ ok: boolean; item_key: string; hot: boolean }> {
   return request('POST', '/sales/worklist/hot', { item_key, hot });
 }
+// Recently completed worklist items (done/cancelled tasks + done follow-ups) — reviewable & reopenable.
+export interface CompletedItem {
+  source: 'sales_task' | 'sales_followup';
+  kind: 'task' | 'followup';
+  id: number;
+  title: string;
+  detail?: string | null;
+  customer_key?: string | null;
+  customer_name?: string | null;
+  opportunity_id?: number | null;
+  who?: string | null;
+  who_user_id?: number | null;
+  status: string;                 // 'done' | 'cancelled'
+  activity_type?: string | null;
+  completed_at?: string | null;
+}
+export async function listCompletedWorklist(params?: { days?: number; assignee_user_id?: number; source?: string }): Promise<{
+  count: number; days: number; assignees: AssigneeTally[]; items: CompletedItem[];
+}> {
+  const q = new URLSearchParams();
+  if (params?.days != null) q.set('days', String(params.days));
+  if (params?.assignee_user_id != null) q.set('assignee_user_id', String(params.assignee_user_id));
+  if (params?.source) q.set('source', params.source);
+  const qs = q.toString();
+  return request('GET', `/sales/worklist/completed${qs ? '?' + qs : ''}`);
+}
 
 // "Waiting on": a portal person gets a linked task; anyone else is text + a date to chase.
 export async function addWaitingOn(taskId: number, payload: {

@@ -130,6 +130,7 @@ export default function ProjectDetail() {
   const [editMeta, setEditMeta] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [openComments, setOpenComments] = useState<number | null>(null);
+  const [hideDone, setHideDone] = useState(false);
 
   // drag state: what's being dragged + where it would drop (for the insertion line)
   const drag = useRef<{ kind: 'task' | 'group'; id: number } | null>(null);
@@ -168,6 +169,7 @@ export default function ProjectDetail() {
 
   const total = project?.task_total ?? tasks.length;
   const done = project?.task_done ?? tasks.filter(t => t.stage === 'done').length;
+  const doneTotal = useMemo(() => tasks.filter(t => t.stage === 'done').length, [tasks]);
 
   // ── task edits ────────────────────────────────────────────────────────────
   const setStage = async (t: ProjectTask, stage: ProjectStage) => {
@@ -310,9 +312,18 @@ export default function ProjectDetail() {
       </div>
 
       {/* ---- Board ---- */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '24px 0 12px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '24px 0 12px', gap: 8, flexWrap: 'wrap' }}>
         <h2 style={{ fontSize: 18, margin: 0 }}>Steps</h2>
-        <button style={btn} onClick={addGroup}>+ Add group</button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {doneTotal > 0 && (
+            <button style={{ ...btn, padding: '6px 12px', fontSize: 13, color: hideDone ? '#15803d' : '#6b7280' }}
+              onClick={() => setHideDone(v => !v)}
+              title={hideDone ? 'Show completed steps' : 'Hide completed steps'}>
+              {hideDone ? `✓ Show completed (${doneTotal})` : `Hide completed (${doneTotal})`}
+            </button>
+          )}
+          <button style={btn} onClick={addGroup}>+ Add group</button>
+        </div>
       </div>
 
       {tasks.length === 0 && groups.length === 0 && (
@@ -398,6 +409,7 @@ export default function ProjectDetail() {
                   )}
                   <div style={{ display: 'grid', gap: 6 }}>
                     {sec.tasks.map((t, idx) => {
+                      if (hideDone && t.stage === 'done') return null;
                       const m = stageMeta(t.stage);
                       const before = hint === `t:${t.id}:before`;
                       const after = hint === `t:${t.id}:after`;
